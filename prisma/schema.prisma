@@ -1,0 +1,92 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model College {
+  id       Int       @id @default(autoincrement())
+  code     String    @unique
+  name     String
+  students Student[]
+}
+
+model Programme {
+  id          Int           @id @default(autoincrement())
+  code        String        @unique
+  name        String
+  papers      Paper[]
+  students    Student[]
+  ExamSession ExamSession[]
+}
+
+model Batch {
+  id          Int           @id @default(autoincrement())
+  year        String        @unique
+  students    Student[]
+  ExamSession ExamSession[]
+}
+
+model Paper {
+  id             Int             @id @default(autoincrement())
+  code           String
+  credits        Int
+  semester       String?
+  programme      Programme       @relation(fields: [programmeId], references: [id])
+  programmeId    Int
+  studentResults StudentResult[]
+
+  @@unique([code, programmeId])
+}
+
+model Student {
+  id             Int             @id @default(autoincrement())
+  roll_number    String          @unique
+  name           String
+  sid            String?
+  scheme_id      String?
+  college        College         @relation(fields: [collegeId], references: [id])
+  collegeId      Int
+  programme      Programme       @relation(fields: [programmeId], references: [id])
+  programmeId    Int
+  batch          Batch           @relation(fields: [batchId], references: [id])
+  batchId        Int
+  studentResults StudentResult[]
+}
+
+model ExamSession {
+  id               Int             @id @default(autoincrement())
+  exam_name        String
+  semester         String
+  batch            Batch?          @relation(fields: [batchId], references: [id])
+  batchId          Int?
+  examination_type String?
+  result_date      DateTime?
+  programme        Programme       @relation(fields: [programmeId], references: [id])
+  programmeId      Int
+  studentResults   StudentResult[]
+
+  @@unique([exam_name, programmeId, semester, batchId])
+}
+
+model StudentResult {
+  id              Int         @id @default(autoincrement())
+  student         Student     @relation(fields: [studentId], references: [id])
+  studentId       Int
+  paper           Paper       @relation(fields: [paperId], references: [id])
+  paperId         Int
+  examSession     ExamSession @relation(fields: [examSessionId], references: [id])
+  examSessionId   Int
+  internal_marks  Int?
+  external_marks  Int?
+  total_marks     Int
+  grade           String
+  has_internal    Boolean
+  credits_secured Int?
+  inserted_at     DateTime?   @default(now())
+
+  @@unique([studentId, paperId, examSessionId])
+}
