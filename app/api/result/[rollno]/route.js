@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 const prisma = new PrismaClient();
 
 export async function GET(req, { params }) {
-  const { rollno } = params;
+  const { rollno } = await params;
   // Find the student by roll_number
   const student = await prisma.student.findUnique({
     where: { roll_number: rollno },
@@ -21,7 +21,8 @@ export async function GET(req, { params }) {
           { examSession: { semester: 'asc' } },
           { paper: { code: 'asc' } }
         ]
-      }
+      },
+      sgpaHistory: true
     }
   });
 

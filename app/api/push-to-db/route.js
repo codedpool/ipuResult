@@ -7,6 +7,7 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const { students, metadata } = body;
+
     let stats = {
       colleges: 0,
       programmes: 0,
@@ -15,33 +16,31 @@ export async function POST(req) {
       papers: 0,
       examsessions: 0,
       results: 0,
-      errors: []
+      errors: [],
+      sgpa_records: 0,
+      cgpa_records: 0
     };
 
     for (const student of students) {
       try {
-        // 1. College
         let college = await prisma.college.upsert({
           where: { code: student.college_code },
           update: { name: student.college_name },
           create: { code: student.college_code, name: student.college_name }
         });
 
-        // 2. Programme
         let prog = await prisma.programme.upsert({
           where: { code: student.page_programme_code },
           update: { name: student.page_programme_name },
           create: { code: student.page_programme_code, name: student.page_programme_name }
         });
 
-        // 3. Batch
         let batch = await prisma.batch.upsert({
           where: { year: student.page_batch },
           update: {},
           create: { year: student.page_batch }
         });
 
-        // 4. Student
         let dbstudent = await prisma.student.upsert({
           where: { roll_number: student.roll_number },
           update: {
@@ -63,7 +62,6 @@ export async function POST(req) {
           }
         });
 
-        // 5. ExamSession
         let esession = await prisma.examSession.upsert({
           where: {
             exam_name_programmeId_semester_batchId: {
@@ -80,13 +78,11 @@ export async function POST(req) {
             semester: student.page_semester_num,
             batchId: batch.id,
             examination_type: student.page_examination_type,
-            result_date: new Date(), // Optionally parse from exam info
+            result_date: new Date(),
           }
         });
 
-        // 6. Each paper/result
         for (const paper of student.papers) {
-          // Paper
           let dbpaper = await prisma.paper.upsert({
             where: { code_programmeId: { code: paper.paper_code, programmeId: prog.id } },
             update: { credits: paper.credits, semester: student.page_semester_num },
@@ -97,8 +93,6 @@ export async function POST(req) {
               semester: student.page_semester_num,
             }
           });
-
-          // StudentResult: KEY PART!
           await prisma.studentResult.upsert({
             where: {
               studentId_paperId_examSessionId: {
@@ -127,9 +121,50 @@ export async function POST(req) {
               credits_secured: student.credits_secured,
             }
           });
-
           stats.papers += 1;
           stats.results += 1;
+        }
+        // Save semester SGPAs for this student
+        if (student.semester_sgpas && Array.isArray(student.semester_sgpas)) {
+          for (const sg of student.semester_sgpas) {
+            await prisma.studentSgpa.upsert({
+              where: {
+                student_id_semester: {
+                  student_id: dbstudent.id,
+                  semester: sg.semester
+                }
+              },
+              update: {
+                sgpa: sg.sgpa,
+                total_credits: sg.total_credits
+              },
+              create: {
+                student_id: dbstudent.id,
+                semester: sg.semester,
+                sgpa: sg.sgpa,
+                total_credits: sg.total_credits
+              }
+            });
+            stats.sgpa_records += 1;
+          }
+        }
+        // Fetch all SGPA records for this student from database for CGPA calculation
+        const allSgpas = await prisma.studentSgpa.findMany({
+          where: { student_id: dbstudent.id }
+        });
+        let allWeightedSum = 0;
+        let allTotalCredits = 0;
+        for (const sg of allSgpas) {
+          allWeightedSum += sg.sgpa * sg.total_credits;
+          allTotalCredits += sg.total_credits;
+        }
+        let cgpa = allTotalCredits > 0 ? +(allWeightedSum / allTotalCredits).toFixed(2) : null;
+        await prisma.student.update({
+          where: { id: dbstudent.id },
+          data: { cgpa }
+        });
+        if (cgpa !== null) {
+          stats.cgpa_records += 1;
         }
 
         stats.colleges++;
@@ -142,7 +177,6 @@ export async function POST(req) {
         stats.errors.push("Student " + student.roll_number + ": " + e.message);
       }
     }
-
     console.log('[Push-to-db stats]', stats);
     return NextResponse.json({ ok: true, stats });
   } catch (err) {

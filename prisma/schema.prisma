@@ -55,6 +55,8 @@ model Student {
   batch          Batch           @relation(fields: [batchId], references: [id])
   batchId        Int
   studentResults StudentResult[]
+  cgpa           Float?
+  sgpaHistory    StudentSgpa[]
 }
 
 model ExamSession {
@@ -89,4 +91,16 @@ model StudentResult {
   inserted_at     DateTime?   @default(now())
 
   @@unique([studentId, paperId, examSessionId])
+}
+
+model StudentSgpa {
+  id            Int      @id @default(autoincrement())
+  student       Student  @relation(fields: [student_id], references: [id])
+  student_id    Int
+  semester      String
+  sgpa          Float
+  total_credits Int
+  created_at    DateTime @default(now())
+
+  @@unique([student_id, semester])
 }

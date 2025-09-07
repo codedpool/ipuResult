@@ -62,39 +62,44 @@ export default function ResultViewer() {
 
           {/* Semester-wise marks */}
           <h4>Results:</h4>
-          {Object.entries(groupBySemester(result.studentResults)).map(([sem, marks]) =>
-            <div key={sem} style={{margin:'18px 0 14px'}}>
-              <b>Semester: {sem}</b>
-              <table style={{width:'100%',marginTop:8, color:'#000'}}>
-                <thead style={{background:'#e2eaea'}}>
-                  <tr>
-                    <th>Paper</th>
-                    <th>Name</th>
-                    <th>Credits</th>
-                    <th>Exam</th>
-                    <th>Internal</th>
-                    <th>External</th>
-                    <th>Total</th>
-                    <th>Grade</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {marks.map(res => (
-                    <tr key={res.id}>
-                      <td>{res.paper?.code}</td>
-                      <td>{res.paper?.name || '-'}</td>
-                      <td>{res.paper?.credits}</td>
-                      <td>{res.examSession?.exam_name || '-'}</td>
-                      <td>{res.internal_marks ?? '-'}</td>
-                      <td>{res.external_marks ?? '-'}</td>
-                      <td>{res.total_marks}</td>
-                      <td>{res.grade}</td>
+          {Object.entries(groupBySemester(result.studentResults)).map(([sem, marks]) => {
+            const sgpaRecord = result.sgpaHistory.find(s => s.semester === sem);
+            return (
+              <div key={sem} style={{margin:'18px 0 14px'}}>
+                <b>Semester: {sem}</b>
+                <table style={{width:'100%',marginTop:8, color:'#000'}}>
+                  <thead style={{background:'#e2eaea'}}>
+                    <tr>
+                      <th>Paper</th>
+                      <th>Name</th>
+                      <th>Credits</th>
+                      <th>Exam</th>
+                      <th>Internal</th>
+                      <th>External</th>
+                      <th>Total</th>
+                      <th>Grade</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody>
+                    {marks.map(res => (
+                      <tr key={res.id}>
+                        <td>{res.paper?.code}</td>
+                        <td>{res.paper?.name || '-'}</td>
+                        <td>{res.paper?.credits}</td>
+                        <td>{res.examSession?.exam_name || '-'}</td>
+                        <td>{res.internal_marks ?? '-'}</td>
+                        <td>{res.external_marks ?? '-'}</td>
+                        <td>{res.total_marks}</td>
+                        <td>{res.grade}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {sgpaRecord && <p><b>SGPA: {sgpaRecord.sgpa}</b></p>}
+              </div>
+            );
+          })}
+          {result.cgpa && <h4>CGPA: {result.cgpa}</h4>}
         </div>
       }
     </div>
