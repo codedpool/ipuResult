@@ -1,5 +1,7 @@
 'use client';
 import React, { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export default function AdminUpload() {
   const [pdfFile, setPdfFile] = useState(null);
@@ -79,56 +81,78 @@ export default function AdminUpload() {
   }
 
   return (
-    <div style={{padding:24}}>
-      <h1>Admin – Upload Result PDF</h1>
-      <form onSubmit={handleUpload} style={{marginBottom:24}}>
-        <input 
-          type="file" 
-          accept=".pdf,application/pdf" 
-          onChange={e => setPdfFile(e.target.files[0])} 
-          required 
-        />
-        <button type="submit" disabled={parsing} style={{marginLeft:16}}>
-          {parsing ? "Parsing..." : "Upload & Parse"}
-        </button>
-      </form>
-      {error && <div style={{color:"red"}}>{error}</div>}
-      {jsonOutput && (
-        <div style={{marginTop:32}}>
-          <h2>Parsed JSON Preview</h2>
-          <pre style={{maxWidth:'90vw',maxHeight:'60vh',overflow:'auto', background:'#eee', padding:12, borderRadius:8, color:'#000'}}>
-            {JSON.stringify(jsonOutput, null, 2)}
-          </pre>
-          <button
-            disabled={!jsonOutput || pushing}
-            style={{margin:'16px 0'}}
-            onClick={handlePushToDb}
-          >
-            {pushing ? "Pushing to Database..." : "Push Parsed Result to Database"}
-          </button>
-          {pushing && <p style={{marginTop:8}}>Processing and pushing data to database...</p>}
-          <div style={{marginTop:8, width:'100%', background:'#eee', borderRadius:4, height:20}}>
-            <div style={{width:`${progress}%`, background:'#4caf50', height:'100%', borderRadius:4, transition:'width 0.4s'}}></div>
-            <p style={{textAlign:'center', margin:0, paddingTop:2, fontSize:13}}>{progress}%</p>
+    <div className="min-h-screen bg-white p-4 md:p-8">
+      <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-xl border border-gray-200 p-6 md:p-8">
+        <h1 className="text-3xl font-bold text-center mb-6 text-black">Admin – Upload Result PDF</h1>
+        <form onSubmit={handleUpload} className="mb-8 space-y-4">
+          <div className="flex flex-col sm:flex-row gap-4 items-center">
+            <Input
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={(e) => setPdfFile(e.target.files[0])}
+              required
+              className="flex-1 border-gray-300 focus:border-black focus:ring-black"
+            />
+            <Button type="submit" disabled={parsing} className="bg-black text-white hover:bg-gray-800 px-6 py-2 rounded-lg transition-colors">
+              {parsing ? "Parsing..." : "Upload & Parse"}
+            </Button>
           </div>
-          {pushStats && (
-            <div style={{marginTop:18, border:'1px solid #d1d1d1', borderRadius:6, background:'#f9f9f9'}}>
-              <h3 style={{margin:"8px 0 0 0",paddingLeft:12}}>Push Summary</h3>
-              <pre style={{background:'#fafafa', color:'#0a0a0a', fontSize:15, padding:12,borderRadius:6, maxWidth:'90vw', overflow:'auto'}}>
-                {JSON.stringify(pushStats, null, 2)}
+        </form>
+        {error && <p className="text-center text-red-500 mb-4">{error}</p>}
+        {jsonOutput && (
+          <div className="space-y-6">
+            <div className="bg-gray-50 p-4 rounded-lg border">
+              <h2 className="text-xl font-semibold mb-3 text-black">Parsed JSON Preview</h2>
+              <pre className="bg-white border border-gray-200 rounded-lg p-4 text-sm overflow-auto max-h-96 text-black">
+                {JSON.stringify(jsonOutput, null, 2)}
               </pre>
-              {pushStats.errors && pushStats.errors.length > 0 && (
-                <div style={{color:'red',padding:"0 12px 10px"}}>
-                  {pushStats.errors.slice(0,10).map((err,i)=>
-                    <div key={i}>{err}</div>)}
-                  {pushStats.errors.length > 10 && <div>...and {pushStats.errors.length - 10} more errors.</div>}
-                </div>
-              )}
-              {pushDone && <div style={{color:'#0a6b00', background:'#e9ffe7', borderRadius:4, padding:"10px 20px", margin:"12px"}}>Completed!</div>}
             </div>
-          )}
-        </div>
-      )}
+            <div className="text-center">
+              <Button
+                disabled={!jsonOutput || pushing}
+                onClick={handlePushToDb}
+                className="bg-black text-white hover:bg-gray-800 px-6 py-2 rounded-lg transition-colors"
+              >
+                {pushing ? "Pushing to Database..." : "Push Parsed Result to Database"}
+              </Button>
+            </div>
+            {pushing && <p className="text-center text-gray-600">Processing and pushing data to database...</p>}
+            <div className="w-full bg-gray-200 rounded-full h-6 relative">
+              <div
+                className="bg-green-500 h-6 rounded-full transition-all duration-300"
+                style={{ width: `${progress}%` }}
+              ></div>
+              <p className="absolute inset-0 flex items-center justify-center text-sm font-medium text-black">
+                {progress}%
+              </p>
+            </div>
+            {pushStats && (
+              <div className="bg-gray-50 p-4 rounded-lg border">
+                <h3 className="text-lg font-semibold mb-3 text-black">Push Summary</h3>
+                <pre className="bg-white border border-gray-200 rounded-lg p-4 text-sm overflow-auto max-h-64 text-black">
+                  {JSON.stringify(pushStats, null, 2)}
+                </pre>
+                {pushStats.errors && pushStats.errors.length > 0 && (
+                  <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+                    <h4 className="text-red-600 font-medium mb-2">Errors:</h4>
+                    {pushStats.errors.slice(0, 10).map((err, i) => (
+                      <div key={i} className="text-red-500 text-sm">{err}</div>
+                    ))}
+                    {pushStats.errors.length > 10 && (
+                      <div className="text-red-500 text-sm">...and {pushStats.errors.length - 10} more errors.</div>
+                    )}
+                  </div>
+                )}
+                {pushDone && (
+                  <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded-lg">
+                    <p className="text-green-600 font-medium">✅ Completed!</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

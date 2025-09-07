@@ -1,5 +1,15 @@
 'use client';
 import React, { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 export default function ResultViewer() {
   const [rollno, setRollno] = useState('');
@@ -34,74 +44,90 @@ export default function ResultViewer() {
   }
 
   return (
-  <div style={{padding:24, maxWidth:600, margin:'auto', color:'#000'}}>
-      <h2>Student Result Viewer</h2>
-      <form onSubmit={handleSubmit} style={{marginBottom:24}}>
-        <input
-          type="text"
-          value={rollno}
-          onChange={e => setRollno(e.target.value)}
-          placeholder="Enter Enrollment/Roll Number"
-          required
-          style={{padding:8, fontSize:16, width:"60%", border:'1px solid #fff', color:'#fff', background:'transparent'}}
-        />
-        <button type="submit" style={{marginLeft:16, padding:8, fontSize:16, background:'#fff', color:'#000', border:'1px solid #fff'}}>Search</button>
-      </form>
-      {loading && <p>Loading...</p>}
-      {notfound && <p style={{color:"red"}}>Student not found.</p>}
-      {result &&
-        <div style={{background:'#fafcff',padding:24, borderRadius:8}}>
-          <h3 style={{marginTop:0}}>Name: {result.name}</h3>
-          <p>
-            Enrollment No: <b>{result.roll_number}</b><br/>
-            SID: <b>{result.sid}</b><br/>
-            College: <b>{result.college.name}</b><br/>
-            Programme: <b>{result.programme.name}</b><br/>
-            Batch: <b>{result.batch.year}</b>
-          </p>
-
-          {/* Semester-wise marks */}
-          <h4>Results:</h4>
-          {Object.entries(groupBySemester(result.studentResults)).map(([sem, marks]) => {
-            const sgpaRecord = result.sgpaHistory.find(s => s.semester === sem);
-            return (
-              <div key={sem} style={{margin:'18px 0 14px'}}>
-                <b>Semester: {sem}</b>
-                <table style={{width:'100%',marginTop:8, color:'#000'}}>
-                  <thead style={{background:'#e2eaea'}}>
-                    <tr>
-                      <th>Paper</th>
-                      <th>Name</th>
-                      <th>Credits</th>
-                      <th>Exam</th>
-                      <th>Internal</th>
-                      <th>External</th>
-                      <th>Total</th>
-                      <th>Grade</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {marks.map(res => (
-                      <tr key={res.id}>
-                        <td>{res.paper?.code}</td>
-                        <td>{res.paper?.name || '-'}</td>
-                        <td>{res.paper?.credits}</td>
-                        <td>{res.examSession?.exam_name || '-'}</td>
-                        <td>{res.internal_marks ?? '-'}</td>
-                        <td>{res.external_marks ?? '-'}</td>
-                        <td>{res.total_marks}</td>
-                        <td>{res.grade}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {sgpaRecord && <p><b>SGPA: {sgpaRecord.sgpa}</b></p>}
+    <div className="min-h-screen bg-white p-4 md:p-8">
+      <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-xl border border-gray-200 p-6 md:p-8">
+        <h2 className="text-3xl font-bold text-center mb-6 text-black">Student Result Viewer</h2>
+        <form onSubmit={handleSubmit} className="mb-8 flex flex-col sm:flex-row gap-4 items-center">
+          <Input
+            type="text"
+            value={rollno}
+            onChange={(e) => setRollno(e.target.value)}
+            placeholder="Enter Enrollment/Roll Number"
+            required
+            className="flex-1 border-gray-300 focus:border-black focus:ring-black"
+          />
+          <Button type="submit" className="bg-black text-white hover:bg-gray-800 px-6 py-2 rounded-lg transition-colors">
+            Search
+          </Button>
+        </form>
+        {loading && <p className="text-center text-gray-600 mb-4">Loading...</p>}
+        {notfound && <p className="text-center text-red-500 mb-4">Student not found.</p>}
+        {result && (
+          <div className="space-y-6">
+            <div className="bg-gray-50 p-4 rounded-lg border">
+              <h3 className="text-xl font-semibold mb-3 text-black">Student Details</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
+                <p><strong>Name:</strong> {result.name}</p>
+                <p><strong>Enrollment No:</strong> {result.roll_number}</p>
+                <p><strong>SID:</strong> {result.sid}</p>
+                <p><strong>College:</strong> {result.college.name}</p>
+                <p><strong>Programme:</strong> {result.programme.name}</p>
+                <p><strong>Batch:</strong> {result.batch.year}</p>
               </div>
-            );
-          })}
-          {result.cgpa && <h4>CGPA: {result.cgpa}</h4>}
-        </div>
-      }
+            </div>
+
+            <div>
+              <h4 className="text-2xl font-semibold mb-4 text-black">Results</h4>
+              {Object.entries(groupBySemester(result.studentResults)).map(([sem, marks]) => {
+                const sgpaRecord = result.sgpaHistory.find((s) => s.semester === sem);
+                return (
+                  <div key={sem} className="mb-8 bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                    <h5 className="text-lg font-medium mb-3 text-black">Semester {sem}</h5>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="text-center">Paper</TableHead>
+                          <TableHead className="text-center">Name</TableHead>
+                          <TableHead className="text-center">Credits</TableHead>
+                          <TableHead className="text-center">Exam</TableHead>
+                          <TableHead className="text-center">Internal</TableHead>
+                          <TableHead className="text-center">External</TableHead>
+                          <TableHead className="text-center">Total</TableHead>
+                          <TableHead className="text-center">Grade</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {marks.map((res) => (
+                          <TableRow key={res.id}>
+                            <TableCell className="text-center">{res.paper?.code}</TableCell>
+                            <TableCell className="text-center">{res.paper?.name || '-'}</TableCell>
+                            <TableCell className="text-center">{res.paper?.credits}</TableCell>
+                            <TableCell className="text-center">{res.examSession?.exam_name || '-'}</TableCell>
+                            <TableCell className="text-center">{res.internal_marks ?? '-'}</TableCell>
+                            <TableCell className="text-center">{res.external_marks ?? '-'}</TableCell>
+                            <TableCell className="text-center">{res.total_marks}</TableCell>
+                            <TableCell className="text-center">{res.grade}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    {sgpaRecord && (
+                      <div className="mt-4 text-center">
+                        <span className="text-lg font-semibold text-black">SGPA: {sgpaRecord.sgpa}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {result.cgpa && (
+              <div className="text-center bg-gray-100 p-4 rounded-lg border">
+                <h4 className="text-2xl font-bold text-black">Overall CGPA: {result.cgpa}</h4>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
