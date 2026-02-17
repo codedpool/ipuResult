@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -12,6 +12,14 @@ export default function AdminUpload() {
   const [pushing, setPushing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [pushDone, setPushDone] = useState(false);
+
+  // Download Excel states
+  const [batches, setBatches] = useState([]);
+  const [selectedBatch, setSelectedBatch] = useState('');
+  const [semesters, setSemesters] = useState([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
+  const [loadingSemesters, setLoadingSemesters] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   async function handleUpload(e) {
     e.preventDefault();
@@ -28,7 +36,7 @@ export default function AdminUpload() {
     formData.append("file", pdfFile);
 
     try {
-      const res = await fetch("http://localhost:10000/parse", {
+      const res = await fetch("http://localhost:8000/parse", {
         method: "POST",
         body: formData,
       });
@@ -77,6 +85,96 @@ export default function AdminUpload() {
     } finally {
       clearInterval(interval);
       setPushing(false);
+    }
+  }
+
+  // Fetch all batches on component mount
+  useEffect(() => {
+    async function fetchBatches() {
+      setLoadingBatches(true);
+      try {
+        const res = await fetch('/api/batch-info');
+        const data = await res.json();
+        if (data.batches) {
+          setBatches(data.batches);
+        }
+      } catch (err) {
+        console.error('Error fetching batches:', err);
+      } finally {
+        setLoadingBatches(false);
+      }
+    }
+    fetchBatches();
+  }, []);
+
+  // Fetch semesters when batch is selected
+  useEffect(() => {
+    if (!selectedBatch) {
+      setSemesters([]);
+      return;
+    }
+    async function fetchSemesters() {
+      setLoadingSemesters(true);
+      try {
+        const res = await fetch(`/api/batch-info?batch=${encodeURIComponent(selectedBatch)}`);
+        const data = await res.json();
+        if (data.semesters) {
+          setSemesters(data.semesters);
+        }
+      } catch (err) {
+        console.error('Error fetching semesters:', err);
+      } finally {
+        setLoadingSemesters(false);
+      }
+    }
+    fetchSemesters();
+  }, [selectedBatch]);
+
+  async function handleDownloadExcel(semester = null, downloadAll = false) {
+    if (!selectedBatch) {
+      alert('Please select a batch first');
+      return;
+    }
+
+    setDownloading(true);
+    try {
+      const params = new URLSearchParams({
+        batch: selectedBatch,
+        downloadAll: downloadAll.toString()
+      });
+      
+      if (!downloadAll && semester) {
+        params.append('semester', semester);
+      }
+
+      const res = await fetch(`/api/download-excel?${params}`);
+      
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.error || 'Failed to download Excel');
+      }
+
+      // Create a blob from the response
+      const blob = await res.blob();
+      
+      // Create a download link and trigger it
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadAll 
+        ? `Results_Batch_${selectedBatch}_All_Semesters.xlsx`
+        : `Results_Batch_${selectedBatch}_Semester_${semester}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      alert('✅ Excel file downloaded successfully!');
+    } catch (err) {
+      console.error('Error downloading Excel:', err);
+      alert('❌ Failed to download Excel: ' + err.message);
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -152,6 +250,68 @@ export default function AdminUpload() {
             )}
           </div>
         )}
+      </div>
+
+      {/* Download Excel Section */}
+      <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-xl border border-gray-200 p-6 md:p-8 mt-8">
+        <h1 className="text-3xl font-bold text-center mb-6 text-black">Download Results as Excel</h1>
+        
+        <div className="space-y-6">
+          {/* Batch Selector */}
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-gray-700">Select Batch</label>
+            <select
+              value={selectedBatch}
+              onChange={(e) => setSelectedBatch(e.target.value)}
+              disabled={loadingBatches}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent bg-white text-black"
+            >
+              <option value="">-- Select Batch --</option>
+              {batches.map(batch => (
+                <option key={batch} value={batch}>{batch}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Semester Buttons */}
+          {selectedBatch && (
+            <div className="space-y-4">
+              {loadingSemesters ? (
+                <p className="text-center text-gray-600">Loading semesters...</p>
+              ) : semesters.length > 0 ? (
+                <>
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-semibold text-black">Download by Semester</h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                      {semesters.map(semester => (
+                        <Button
+                          key={semester}
+                          onClick={() => handleDownloadExcel(semester, false)}
+                          disabled={downloading}
+                          className="bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                        >
+                          {semester}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  
+                  <div className="border-t pt-4">
+                    <Button
+                      onClick={() => handleDownloadExcel(null, true)}
+                      disabled={downloading}
+                      className="w-full bg-green-600 text-white hover:bg-green-700 py-3 text-lg font-semibold transition-colors"
+                    >
+                      {downloading ? 'Downloading...' : 'Download All Semesters'}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-center text-gray-500">No results found for this batch</p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

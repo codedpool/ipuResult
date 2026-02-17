@@ -81,32 +81,32 @@ export default function ResultViewer() {
               {Object.entries(groupBySemester(result.studentResults)).map(([sem, marks]) => {
                 const sgpaRecord = result.sgpaHistory.find((s) => s.semester === sem);
                 return (
-                  <div key={sem} className="mb-8 bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                  <div key={sem} className="mb-8 bg-white border border-gray-200 rounded-lg p-2 md:p-4 shadow-sm overflow-x-auto">
                     <h5 className="text-lg font-medium mb-3 text-black">Semester {sem}</h5>
-                    <Table>
+                    <Table className="min-w-full">
                       <TableHeader>
                         <TableRow>
-                          <TableHead className="text-center">Paper</TableHead>
-                          <TableHead className="text-center">Name</TableHead>
-                          <TableHead className="text-center">Credits</TableHead>
-                          <TableHead className="text-center">Exam</TableHead>
-                          <TableHead className="text-center">Internal</TableHead>
-                          <TableHead className="text-center">External</TableHead>
-                          <TableHead className="text-center">Total</TableHead>
-                          <TableHead className="text-center">Grade</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Paper</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Name</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Credits</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Exam</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Internal</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">External</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Total</TableHead>
+                          <TableHead className="text-center text-xs md:text-sm">Grade</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {marks.map((res) => (
                           <TableRow key={res.id}>
-                            <TableCell className="text-center">{res.paper?.code}</TableCell>
-                            <TableCell className="text-center">{res.paper?.name || '-'}</TableCell>
-                            <TableCell className="text-center">{res.paper?.credits}</TableCell>
-                            <TableCell className="text-center">{res.examSession?.exam_name || '-'}</TableCell>
-                            <TableCell className="text-center">{res.internal_marks ?? '-'}</TableCell>
-                            <TableCell className="text-center">{res.external_marks ?? '-'}</TableCell>
-                            <TableCell className="text-center">{res.total_marks}</TableCell>
-                            <TableCell className="text-center">{res.grade}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.paper?.code}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.paper?.name || '-'}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.paper?.credits}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.examSession?.exam_name || '-'}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.internal_marks ?? '-'}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.external_marks ?? '-'}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.total_marks}</TableCell>
+                            <TableCell className="text-center text-xs md:text-sm">{res.grade}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
