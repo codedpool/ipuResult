@@ -112,12 +112,105 @@
   --sidebar-ring: oklch(0.553 0.013 58.071);
 }
 
+/* ── Examination Record design tokens ──────────────────────────── */
+@theme {
+  --color-paper: #f6f5f0;
+  --color-surface: #fcfbf8;
+  --color-ink: #1b1a16;
+  --color-ink-2: #4a4843;
+  --color-ink-3: #8a877d;
+  --color-rule: #e5e2d9;
+  --color-rule-2: #cfcbbe;
+  --color-accent: #1f4734;
+  --color-accent-2: #2f5c45;
+  --color-fail: #8a2e22;
+
+  --font-display: var(--font-caslon), "Times New Roman", Georgia, serif;
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, "Courier New", monospace;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
-    background: white !important;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-accent) 18%, transparent);
+    color: var(--color-ink);
+  }
+}
+
+/* Staggered, quiet reveal — like a record being printed line by line. */
+@keyframes record-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.reveal {
+  animation: record-rise 0.6s cubic-bezier(0.2, 0.65, 0.25, 1) both;
+}
+
+/* quick fade when switching semester tabs */
+@keyframes tab-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.tab-fade {
+  animation: tab-fade 0.25s ease both;
+}
+
+@keyframes rule-scan {
+  0% {
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  50% {
+    transform: scaleX(1);
+    transform-origin: left;
+  }
+  50.01% {
+    transform-origin: right;
+  }
+  100% {
+    transform: scaleX(0);
+    transform-origin: right;
+  }
+}
+.rule-scan {
+  animation: rule-scan 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .rule-scan,
+  .tab-fade {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
   }
 }
