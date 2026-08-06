@@ -9,4 +9,3 @@ __pycache__/
 *.json
 *.csv
 *.xlsx
-!requirements.json

@@ -1,0 +1,11 @@
+# Verified against Python 3.12.
+# Pinned to the versions this parser is known to run on — the PDF layout
+# handling is sensitive to PyMuPDF behaviour, so bump pymupdf deliberately.
+
+fastapi==0.136.0
+uvicorn==0.44.0
+python-multipart==0.0.26   # required by FastAPI to accept the uploaded PDF
+
+pymupdf==1.27.2.3          # imported as `fitz` — primary text extraction
+PyPDF2==3.0.1              # fallback reader
+pandas==2.2.3              # CSV export
