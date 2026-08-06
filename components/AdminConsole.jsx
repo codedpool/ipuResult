@@ -1,0 +1,71 @@
+'use client';
+import React, { useState } from "react";
+import AdminUpload from "./AdminUpload";
+import AdminEdit from "./AdminEdit";
+
+function Eyebrow({ children, className = "" }) {
+  return (
+    <span
+      className={`font-sans text-[10.5px] font-medium uppercase tracking-[0.2em] text-ink-3 ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function ConsoleCard({ label, title, desc, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex h-full flex-col items-start rounded-[3px] border border-rule-2 bg-surface p-7 text-left transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      <Eyebrow>{label}</Eyebrow>
+      <h2 className="mt-3 font-display text-2xl text-ink">{title}</h2>
+      <p className="mt-2 font-sans text-sm leading-relaxed text-ink-2">{desc}</p>
+      <span className="mt-6 font-sans text-[11px] font-medium uppercase tracking-[0.18em] text-accent transition-colors group-hover:text-accent-2">
+        Open →
+      </span>
+    </button>
+  );
+}
+
+export default function AdminConsole() {
+  const [view, setView] = useState("home");
+
+  if (view === "upload") return <AdminUpload onBack={() => setView("home")} />;
+  if (view === "edit") return <AdminEdit onBack={() => setView("home")} />;
+
+  return (
+    <main className="min-h-dvh bg-paper text-ink">
+      <div className="mx-auto max-w-[60rem] px-6 py-14 sm:px-10 md:py-20">
+        <header>
+          <Eyebrow>Examination Office · Administration</Eyebrow>
+          <h1 className="mt-3 font-display text-[1.75rem] leading-[1.15] text-ink sm:text-4xl">
+            Records Console
+          </h1>
+          <p className="mt-2 font-sans text-sm text-ink-2">
+            Ingest declared results or correct an individual record.
+          </p>
+          <div className="mt-5 h-px w-full bg-accent" />
+          <div className="mt-[3px] h-px w-full bg-rule-2" />
+        </header>
+
+        <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2">
+          <ConsoleCard
+            label="Ingest"
+            title="Upload & publish"
+            desc="Parse a result PDF, review the parsed records, and publish them to the database. Export results by batch as Excel."
+            onClick={() => setView("upload")}
+          />
+          <ConsoleCard
+            label="Correct"
+            title="Edit a record"
+            desc="Look up a student by enrollment number and correct any wrongly parsed detail. Marks edits recompute SGPA and CGPA automatically."
+            onClick={() => setView("edit")}
+          />
+        </div>
+      </div>
+    </main>
+  );
+}

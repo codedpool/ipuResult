@@ -1,5 +1,5 @@
-import AdminUpload from '../../components/AdminUpload';
+import AdminConsole from '../../components/AdminConsole';
 
 export default function AdminPage() {
-  return <AdminUpload />;
+  return <AdminConsole />;
 }

@@ -3,6 +3,13 @@ import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
+/* Canonical semester number — bare digits, no leading zero ("01" -> "1").
+   The same semester can be stored as "01" or "1" depending on the source PDF. */
+function normSem(value) {
+  const m = String(value ?? '').match(/\d+/);
+  return m ? String(parseInt(m[0], 10)) : String(value ?? '');
+}
+
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -39,7 +46,17 @@ export async function GET(request) {
       }
     });
 
-    const semesters = examSessions.map(session => session.semester);
+    // Coalesce inconsistent spellings of the same semester ("01" and "1" are
+    // both Semester 1, declared in different exam sessions / PDF layouts).
+    const seen = new Set();
+    const semesters = [];
+    for (const { semester } of examSessions) {
+      const norm = normSem(semester);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      semesters.push(norm);
+    }
+    semesters.sort((a, b) => Number(a) - Number(b));
 
     return NextResponse.json({ semesters });
 

@@ -4,6 +4,15 @@ import * as XLSX from 'xlsx';
 
 const prisma = new PrismaClient();
 
+/* Every stored spelling of a semester number — so a coalesced request for
+   "1" still matches results filed under "01" (and vice-versa). */
+function semVariants(value) {
+  const s = String(value ?? '').trim();
+  const m = s.match(/\d+/);
+  const bare = m ? String(parseInt(m[0], 10)) : s;
+  return [...new Set([s, bare, bare.padStart(2, '0')])];
+}
+
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -33,7 +42,7 @@ export async function GET(request) {
 
     if (!downloadAll && semester) {
       whereClause.examSession = {
-        semester: semester
+        semester: { in: semVariants(semester) }
       };
     }
 

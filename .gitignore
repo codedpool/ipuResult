@@ -41,3 +41,14 @@ yarn-error.log*
 next-env.d.ts
 
 /app/generated/prisma
+
+# python result parser: venv, caches, large source PDFs, and generated outputs
+result_parser/venv/
+result_parser/__pycache__/
+result_parser/*.pdf
+result_parser/*.json
+result_parser/*.csv
+result_parser/*.xlsx
+
+# postgres dump
+ipu_results.dump

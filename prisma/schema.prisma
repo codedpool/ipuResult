@@ -33,6 +33,7 @@ model Batch {
 model Paper {
   id             Int             @id @default(autoincrement())
   code           String
+  name           String?
   credits        Int
   semester       String?
   programme      Programme       @relation(fields: [programmeId], references: [id])
