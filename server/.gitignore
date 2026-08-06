@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+
+# source result PDFs — too large for git
+*.pdf
+
+# generated parser output
+*.json
+*.csv
+*.xlsx
+!requirements.json
