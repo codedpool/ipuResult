@@ -48,11 +48,7 @@ venv/
 __pycache__/
 *.pyc
 
-# large source result PDFs and generated parser output
-server/*.pdf
-server/*.json
-server/*.csv
-server/*.xlsx
+# server/ data lives under server/data — see server/.gitignore
 
 # postgres dump
 ipu_results.dump

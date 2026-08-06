@@ -9,8 +9,18 @@ The PDFs GGSIPU publishes are a fixed-layout text dump, not tabular data — so
 extracting them needs a dedicated Python service. This repo holds both halves.
 
 ```text
-client/    Next.js 15 app — UI, API routes, Prisma, the database schema
-server/    FastAPI service — parses a result PDF into JSON
+client/                     Next.js 15 app — UI, API routes, Prisma, schema
+└── app/, components/, prisma/, lib/
+
+server/                     FastAPI service — parses a result PDF into JSON
+├── app/
+│   ├── main.py             FastAPI app, POST /parse
+│   └── result_parser.py    IPUResultParser — the PDF layout handling
+├── tests/
+├── data/
+│   ├── input/              source PDFs (gitignored)
+│   └── output/             generated JSON/CSV (gitignored)
+└── requirements.txt
 ```
 
 > **Note on naming.** Today `client/` is full-stack: it owns the API routes and
@@ -102,18 +112,20 @@ Only needed to upload new PDFs — serving existing results does not touch it.
 cd server
 python -m venv venv && venv\Scripts\activate     # PowerShell
 pip install -r requirements.txt
-uvicorn backend:app --port 8000
+uvicorn app.main:app --port 8000
 ```
 
 It allows CORS from `http://localhost:3000` only, so widen that if the app runs
-on another origin. The parser can also be run directly on a file:
+on another origin. The parser also runs standalone:
 
 ```bash
-python parser.py path/to/result.pdf
+python -m app.result_parser result.pdf          # resolved from data/input/
+python -m app.result_parser /some/other/file.pdf
 ```
 
-Source PDFs and generated `.json`/`.csv` output are gitignored — they run to
-tens of megabytes each and don't belong in version control.
+Both commands run from `server/`. Drop source PDFs in `data/input/`; parsed
+JSON and CSV are written to `data/output/`. Both directories are gitignored —
+a single PDF and its output run to tens of megabytes.
 
 ## Deployment
 

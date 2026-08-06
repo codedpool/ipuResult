@@ -2,10 +2,8 @@ venv/
 __pycache__/
 *.pyc
 
-# source result PDFs — too large for git
-*.pdf
-
-# generated parser output
-*.json
-*.csv
-*.xlsx
+# Source PDFs and generated output run to tens of megabytes each and are kept
+# locally only. The directories themselves are tracked via .gitkeep.
+data/input/*
+data/output/*
+!data/**/.gitkeep

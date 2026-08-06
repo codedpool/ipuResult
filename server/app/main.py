@@ -3,7 +3,7 @@ import tempfile
 from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from parser import IPUResultParser
+from app.result_parser import IPUResultParser
 
 app = FastAPI()
 

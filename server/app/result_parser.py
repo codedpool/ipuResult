@@ -1,5 +1,4 @@
 import re
-import os
 import sys
 import json
 import bisect
@@ -9,6 +8,13 @@ from typing import List, Dict, Optional, Any
 import PyPDF2
 import fitz  # PyMuPDF - alternative PDF reader
 from collections import defaultdict, Counter
+from pathlib import Path
+
+# Resolved from this file, not the working directory, so the parser behaves the
+# same whether it's imported by the API or run from the command line.
+SERVER_ROOT = Path(__file__).resolve().parent.parent
+INPUT_DIR = SERVER_ROOT / 'data' / 'input'
+OUTPUT_DIR = SERVER_ROOT / 'data' / 'output'
 
 class IPUResultParser:
     # Official IPU grade -> grade point scale
@@ -674,14 +680,25 @@ class IPUResultParser:
 def main():
     parser = IPUResultParser()
     if len(sys.argv) > 1:
-        pdf_file = sys.argv[1]
-        base = os.path.splitext(os.path.basename(pdf_file))[0]
+        pdf_file = Path(sys.argv[1])
+        # A bare filename is looked up in data/input; a real path is used as given.
+        if not pdf_file.exists() and not pdf_file.is_absolute():
+            pdf_file = INPUT_DIR / pdf_file
+        base = pdf_file.stem
     else:
-        pdf_file = "fullres.pdf"  # default
+        pdf_file = INPUT_DIR / "fullres.pdf"  # default
         base = "result_data"
-    json_out = f"{base}.json"
-    csv_out = f"{base}.csv"
-    long_out = f"{base}_papers.csv"
+
+    if not pdf_file.exists():
+        print(f"No such PDF: {pdf_file}")
+        print(f"Put source PDFs in {INPUT_DIR}")
+        return
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    json_out = str(OUTPUT_DIR / f"{base}.json")
+    csv_out = str(OUTPUT_DIR / f"{base}.csv")
+    long_out = str(OUTPUT_DIR / f"{base}_papers.csv")
+    pdf_file = str(pdf_file)
     try:
         parser.parse_pdf(pdf_file)
         parser.print_summary()
