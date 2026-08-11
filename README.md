@@ -6,27 +6,35 @@ publishes the parsed records to a database, and corrects any record that was
 parsed wrongly.
 
 The PDFs GGSIPU publishes are a fixed-layout text dump, not tabular data — so
-extracting them needs a dedicated Python service. This repo holds both halves.
+extracting them needs a dedicated Python service. This repo holds both halves:
+a pure-frontend Next.js app and a FastAPI backend that owns parsing, the API,
+and all database access.
 
 ```text
-client/                     Next.js 15 app — UI, API routes, Prisma, schema
-└── app/, components/, prisma/, lib/
+client/                     Next.js 15 app — UI only; proxies /api/* to server/
+├── app/                    pages (/, /admin, /admin/login)
+├── components/             ResultViewer, AdminConsole, AdminUpload, AdminEdit
+└── middleware.js           gates /admin by asking the backend to validate
+                            the session cookie — no secrets in the frontend
 
-server/                     FastAPI service — parses a result PDF into JSON
+server/                     FastAPI backend — API, auth, DB access, PDF parsing
+├── prisma/                 schema.prisma — Prisma CLI runs migrations from here
 ├── app/
-│   ├── main.py             FastAPI app, POST /parse
-│   └── result_parser.py    IPUResultParser — the PDF layout handling
+│   ├── main.py             app wiring (routers, CORS)
+│   ├── config.py           env loading (server/.env)
+│   ├── auth.py             login/logout, HMAC-signed session cookie
+│   ├── db.py, models.py    SQLAlchemy against the Prisma-managed tables
+│   ├── grading.py          grade points, SGPA/CGPA recompute
+│   ├── serializers.py      Prisma-shaped JSON for the frontend
+│   ├── result_parser.py    IPUResultParser — the PDF layout handling
+│   └── routes/             results, batch_info, excel, admin_edit, ingest
 ├── tests/
 ├── data/
 │   ├── input/              source PDFs (gitignored)
 │   └── output/             generated JSON/CSV (gitignored)
+├── .env.example
 └── requirements.txt
 ```
-
-> **Note on naming.** Today `client/` is full-stack: it owns the API routes and
-> all database access, while `server/` only converts PDFs. The names anticipate
-> moving the backend work into `server/` so it becomes the single backend. Until
-> that happens, read `client/` as "the web app" and `server/` as "the parser".
 
 ## What it does
 
@@ -36,16 +44,22 @@ server/                     FastAPI service — parses a result PDF into JSON
 - Internal / external / total marks, grade and credits per paper
 - SGPA per semester and a running CGPA
 
-**Admin** — `client/app/admin/page.jsx`
+**Admin** — `client/app/admin/page.jsx`, protected by a username/password login
 
-- **Upload & publish** — send a result PDF to the parser, review the parsed
-  JSON, then publish it to the database in chunks with live progress
+- **Upload & publish** — upload a result PDF; the server parses it in the
+  background, shows a summary to review, then publishes to the database
+  entirely server-side with live progress (the tab can close mid-publish)
 - **Export** — download a batch's results as Excel, either one semester or all
 - **Edit a record** — look up a student, correct a wrongly parsed detail;
   editing marks recomputes that semester's SGPA and the CGPA automatically
 
-There is no authentication on `/admin` yet — it is protected only by being an
-unlinked route. Put it behind auth before deploying anywhere public.
+### Admin authentication
+
+Credentials live in `server/.env` (`ADMIN_USERNAME` / `ADMIN_PASSWORD`). A
+successful login sets an HMAC-signed, HttpOnly session cookie (7-day expiry,
+signed with `AUTH_SECRET`). FastAPI enforces it on every admin API route;
+`client/middleware.js` gates the /admin pages by forwarding the cookie to
+`GET /api/auth/me` and acting on the answer, so the frontend holds no secrets.
 
 ## How a result gets in
 
@@ -53,70 +67,54 @@ unlinked route. Put it behind auth before deploying anywhere public.
   Result PDF  (6-85 MB, ~8,000 students)
       │
       ▼
-  server/  POST :8000/parse          FastAPI + PyMuPDF
-      │
-      │ parsed JSON (~27 MB)
+  POST /api/ingest            upload once; the server parses in a
+      │                       background thread (state: parsing)
       ▼
-  client/  POST /api/push-to-db      posted in 75-student chunks
-      │                              upserts colleges, programmes, batches,
-      ▼                              exam sessions, papers, results, SGPA, CGPA
-  PostgreSQL (Prisma)
+  GET /api/ingest/{job}       poll until "parsed"; review the summary
       │
-      ├── /api/result/[rollno]   public marksheet lookup
-      ├── /api/admin/edit        correct a record, recompute SGPA/CGPA
-      ├── /api/batch-info        batches and their semesters
-      └── /api/download-excel    batch export as .xlsx
+      ▼
+  POST /api/ingest/{job}/publish
+      │                       bulk upserts in 500-student chunks:
+      ▼                       colleges, programmes, batches, exam sessions,
+  PostgreSQL                  papers, results, SGPA, CGPA
 ```
 
-The parsed JSON currently round-trips through the browser, which is why ingest
-is chunked into ~107 sequential requests and why the tab has to stay open. That
-is the next thing to fix — see [Planned](#planned).
+Everything happens inside the FastAPI process — the parsed JSON (~27 MB for a
+big PDF) never leaves the server. The browser uploads one file and polls small
+status payloads.
 
 ## Requirements
 
 - Node.js 18.18+
-- Python 3.12
+- Python 3.12+
 - PostgreSQL (the deployed instance runs on Neon)
 
 ## Setup
 
-### client
-
-```bash
-cd client
-npm install
-```
-
-Create `client/.env`:
-
-```ini
-DATABASE_URL="postgresql://user:password@host:5432/ipu_results"
-```
-
-Apply the schema and generate the client:
-
-```bash
-npx prisma migrate dev     # or `npx prisma db push` against an existing database
-npx prisma generate
-npm run dev
-```
-
-[http://localhost:3000](http://localhost:3000) for the student lookup,
-[/admin](http://localhost:3000/admin) for the console.
-
-### server
-
-Only needed to upload new PDFs — serving existing results does not touch it.
+### server (the backend — required)
 
 ```bash
 cd server
 python -m venv venv && venv\Scripts\activate     # PowerShell
 pip install -r requirements.txt
+```
+
+Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `ADMIN_USERNAME`,
+`ADMIN_PASSWORD`, and `AUTH_SECRET` (generate one:
+`python -c "import secrets; print(secrets.token_hex(32))"`). Apply the schema
+(Prisma owns migrations; it reads `DATABASE_URL` from `server/.env`):
+
+```bash
+npx prisma@6 db push --skip-generate
+```
+
+Then:
+
+```bash
 uvicorn app.main:app --port 8000
 ```
 
-It allows CORS from `http://localhost:3000` only, so widen that if the app runs
-on another origin. The parser also runs standalone:
+The parser also runs standalone:
 
 ```bash
 python -m app.result_parser result.pdf          # resolved from data/input/
@@ -127,31 +125,64 @@ Both commands run from `server/`. Drop source PDFs in `data/input/`; parsed
 JSON and CSV are written to `data/output/`. Both directories are gitignored —
 a single PDF and its output run to tens of megabytes.
 
+### client (the frontend)
+
+```bash
+cd client
+npm install
+```
+
+Create `client/.env` — the frontend's only configuration is where the
+backend lives:
+
+```ini
+# where the FastAPI backend runs; /api/* is proxied there
+API_URL="http://localhost:8000"
+```
+
+```bash
+npm run dev
+```
+
+[http://localhost:3000](http://localhost:3000) for the student lookup,
+[/admin](http://localhost:3000/admin) for the console (redirects to
+/admin/login until you sign in).
+
 ## Deployment
 
-`client/` deploys to Vercel. **Set the project's Root Directory to `client`** —
-it was the repo root before this restructure, so an existing project will fail
-to build until that's changed.
+`client/` deploys to Vercel with the project's Root Directory set to `client`.
+The only env var it needs is `API_URL` (the deployed backend's URL).
 
-`server/` is not deployed; it runs locally when the examination office ingests a
-new PDF. Uploading from a deployed frontend won't work until it is, since
-`AdminUpload` points at `http://localhost:8000`.
+`server/` must be deployed for the site to work — every `/api/*` request
+proxies to it. Any host that runs uvicorn works (Railway, Render, Fly, a VM).
+Set the same env vars as local (`server/.env.example`) and `COOKIE_SECURE=1`
+behind HTTPS. Ingest jobs are held in process memory, so run a single
+process (no multi-worker uvicorn) or publishing state won't be visible
+across workers.
 
 ## API
 
-All routes live in `client/app/api/`.
+All routes are served by `server/` (FastAPI). The client proxies `/api/*` to
+it via a rewrite in `next.config.mjs`, so browser requests stay same-origin.
 
-| Route | Method | Purpose |
-| --- | --- | --- |
-| `/api/result/[rollno]` | GET | Full record for one enrollment number — papers, exam sessions, SGPA history |
-| `/api/push-to-db` | POST | Ingest parsed students; upserts every entity and recomputes SGPA/CGPA |
-| `/api/admin/edit` | POST | `op: "student"` edits an identity field; `op: "result"` edits marks/grade and recomputes |
-| `/api/batch-info` | GET | All batch years, or `?batch=YYYY` for that batch's semesters |
-| `/api/download-excel` | GET | `?batch=YYYY&semester=N`, or `&downloadAll=true` for the whole batch |
+| Route | Method | Auth | Purpose |
+| --- | --- | --- | --- |
+| `/api/result/{rollno}` | GET | public | Full record for one enrollment number — papers, exam sessions, SGPA history |
+| `/api/batch-info` | GET | public | All batch years, or `?batch=YYYY` for that batch's semesters |
+| `/api/auth/login` | POST | public | `{username, password}` → sets the session cookie |
+| `/api/auth/logout` | POST | public | Clears the session cookie |
+| `/api/auth/me` | GET | public | `{authenticated, username}` |
+| `/api/ingest` | POST | admin | Upload a result PDF; starts a background parse job |
+| `/api/ingest/{job_id}` | GET | admin | Job state, review summary, publish progress |
+| `/api/ingest/{job_id}/publish` | POST | admin | Write the parsed records to the database |
+| `/api/admin/edit` | POST | admin | `op: "student"` edits an identity field; `op: "result"` edits marks/grade and recomputes |
+| `/api/download-excel` | GET | admin | `?batch=YYYY&semester=N`, or `&downloadAll=true` for the whole batch |
 
 ## Data model
 
-Defined in `client/prisma/schema.prisma`.
+Defined in `server/prisma/schema.prisma`; `server/app/models.py` mirrors it
+with SQLAlchemy and must be kept in sync. Prisma remains the source of truth
+for migrations (run `npx prisma@6 db push --skip-generate` from `server/`).
 
 `College`, `Programme`, `Batch` and `Paper` are the lookups. A `Student` belongs
 to the first three, and an `ExamSession` identifies one declared result (exam
@@ -164,9 +195,10 @@ same PDF updates rather than duplicates. `StudentSgpa` holds per-semester SGPA;
 
 - **Idempotent.** Everything is upserted on natural keys, and a student's results
   for an exam session are deleted and rewritten as a unit. Re-uploading is safe.
-- **Chunked.** The client posts 75 students at a time so progress is real and no
-  single request carries the whole file.
-- **Neon cold starts.** `push-to-db` warms the database first and retries
+- **Bulk.** Students are written in 500-row chunks — one multi-row upsert per
+  entity per chunk — so a full PDF publishes in a handful of statements instead
+  of per-student round-trips.
+- **Neon cold starts.** Publishing warms the database first and retries
   transient connection errors with backoff, since Neon auto-suspends when idle.
 - **Semester spellings.** The same semester appears as `"01"` in some PDFs and
   `"1"` in others. `batch-info` coalesces them for display, and `download-excel`
@@ -179,20 +211,15 @@ grade is missing, points fall back to total marks (90+ → 10, 75+ → 9, 65+ �
 55+ → 7, 50+ → 6, 45+ → 5, 40+ → 4, else 0). SGPA is credit-weighted over a
 semester's papers; CGPA is credit-weighted over the semesters.
 
-## Planned
-
-Move ingestion into `server/` so it parses and writes to Postgres in one
-long-lived process. That removes the 27 MB browser round-trip, the ~107
-sequential requests, the dependency on the tab staying open, and most of the
-serverless workarounds in `push-to-db`. Read and edit routes stay in `client/`.
-
 ## History
 
 `server/` was previously a standalone repository at
 [codedpool/ipu-result-parser](https://github.com/codedpool/ipu-result-parser),
 merged here as a squashed subtree. Its full commit history remains in that repo.
+It originally only parsed PDFs; the API routes and database access moved here
+from `client/` when it became the single backend.
 
 ## Stack
 
-Next.js 15 (App Router, Turbopack) · React 19 · Tailwind CSS 4 · Prisma 6 ·
-PostgreSQL · SheetJS · FastAPI · PyMuPDF · pandas
+Next.js 15 (App Router, Turbopack) · React 19 · Tailwind CSS 4 · FastAPI ·
+SQLAlchemy 2 · PostgreSQL · Prisma (migrations) · PyMuPDF · pandas · openpyxl

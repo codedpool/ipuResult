@@ -33,6 +33,14 @@ function ConsoleCard({ label, title, desc, onClick }) {
 export default function AdminConsole() {
   const [view, setView] = useState("home");
 
+  async function handleSignOut() {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      window.location.assign("/admin/login");
+    }
+  }
+
   if (view === "upload") return <AdminUpload onBack={() => setView("home")} />;
   if (view === "edit") return <AdminEdit onBack={() => setView("home")} />;
 
@@ -40,7 +48,16 @@ export default function AdminConsole() {
     <main className="min-h-dvh bg-paper text-ink">
       <div className="mx-auto max-w-[60rem] px-6 py-14 sm:px-10 md:py-20">
         <header>
-          <Eyebrow>Examination Office · Administration</Eyebrow>
+          <div className="flex items-baseline justify-between">
+            <Eyebrow>Examination Office · Administration</Eyebrow>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="font-sans text-[11px] font-medium uppercase tracking-[0.16em] text-ink-3 underline-offset-4 hover:text-ink hover:underline"
+            >
+              Sign out
+            </button>
+          </div>
           <h1 className="mt-3 font-display text-[1.75rem] leading-[1.15] text-ink sm:text-4xl">
             Records Console
           </h1>

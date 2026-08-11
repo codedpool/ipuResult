@@ -1,0 +1,109 @@
+"""Correct a record — port of client/app/api/admin/edit. Admin-only."""
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth import require_admin
+from app.db import get_db
+from app.grading import recompute_for_student
+from app.models import Student, StudentResult
+from app.serializers import load_student, student_json
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+STUDENT_FIELDS = {"name", "roll_number", "sid", "scheme_id"}
+
+
+def to_int_or_none(v) -> Optional[int]:
+    if v == "" or v is None:
+        return None
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+class EditBody(BaseModel):
+    op: str
+    # op == "student"
+    roll_number: Optional[str] = None
+    field: Optional[str] = None
+    value: Optional[Any] = None
+    # op == "result"
+    resultId: Optional[int] = None
+    fields: Optional[Dict[str, Any]] = None
+
+
+@router.post("/edit")
+def edit(body: EditBody, db: Session = Depends(get_db),
+         _admin: str = Depends(require_admin)):
+    # ── edit a student identity field ──────────────────────────────
+    if body.op == "student":
+        if body.field not in STUDENT_FIELDS:
+            return JSONResponse(
+                {"ok": False, "error": f'Field "{body.field}" is not editable'},
+                status_code=400,
+            )
+        v = body.value.strip() if isinstance(body.value, str) else body.value
+        if body.field == "roll_number" and not v:
+            return JSONResponse(
+                {"ok": False, "error": "Enrollment number cannot be empty"},
+                status_code=400,
+            )
+        existing = (
+            db.query(Student).filter(Student.roll_number == body.roll_number).first()
+        )
+        if existing is None:
+            return JSONResponse(
+                {"ok": False, "error": "Student not found"}, status_code=404
+            )
+        try:
+            setattr(existing, body.field, v)
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return JSONResponse(
+                {"ok": False, "error": "That enrollment number already exists"},
+                status_code=409,
+            )
+        student = load_student(db, student_id=existing.id)
+        return {"ok": True, "student": student_json(student)}
+
+    # ── edit a result's marks / grade ──────────────────────────────
+    if body.op == "result":
+        fields = body.fields or {}
+        existing = (
+            db.query(StudentResult).filter(StudentResult.id == body.resultId).first()
+        )
+        if existing is None:
+            return JSONResponse(
+                {"ok": False, "error": "Result not found"}, status_code=404
+            )
+
+        if "internal_marks" in fields:
+            existing.internal_marks = to_int_or_none(fields["internal_marks"])
+        if "external_marks" in fields:
+            existing.external_marks = to_int_or_none(fields["external_marks"])
+        if "total_marks" in fields:
+            t = to_int_or_none(fields["total_marks"])
+            if t is not None:
+                existing.total_marks = t
+        if "grade" in fields:
+            g = fields["grade"]
+            g = g.strip().upper() if isinstance(g, str) else g
+            if g:
+                existing.grade = g
+        existing.has_internal = existing.internal_marks is not None
+
+        student_id = existing.studentId
+        recompute_for_student(db, student_id)
+        db.commit()
+
+        student = load_student(db, student_id=student_id)
+        return {"ok": True, "student": student_json(student)}
+
+    return JSONResponse({"ok": False, "error": "Unknown operation"}, status_code=400)

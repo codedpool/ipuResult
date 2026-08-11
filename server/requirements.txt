@@ -9,3 +9,9 @@ python-multipart==0.0.26   # required by FastAPI to accept the uploaded PDF
 pymupdf==1.27.2.3          # imported as `fitz` — primary text extraction
 PyPDF2==3.0.1              # fallback reader
 pandas==2.2.3              # CSV export
+
+# backend (DB access, auth, excel export)
+SQLAlchemy==2.0.51
+psycopg[binary]==3.3.4     # postgres driver (v3)
+python-dotenv==1.2.2       # loads server/.env
+openpyxl==3.1.5            # .xlsx writer for /api/download-excel

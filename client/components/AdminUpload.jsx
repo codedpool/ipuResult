@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { Select } from "@/components/ui/Select";
 
 function fmtEta(sec) {
@@ -35,10 +35,26 @@ function Eyebrow({ children, className = "" }) {
   );
 }
 
+// The PDF is parsed and published entirely inside the FastAPI server; the
+// browser uploads the file once, then polls small job-status payloads.
+async function pollJob(jobId, until, onTick, intervalMs = 1500) {
+  for (;;) {
+    const res = await fetch(`/api/ingest/${jobId}`);
+    if (res.status === 401) throw new Error("Session expired — sign in again.");
+    if (!res.ok) throw new Error("Lost track of the job on the server.");
+    const job = await res.json();
+    onTick?.(job);
+    if (job.state === "error") throw new Error(job.error || "Job failed");
+    if (until.includes(job.state)) return job;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 export default function AdminUpload({ onBack }) {
   const [pdfFile, setPdfFile] = useState(null);
   const [parsing, setParsing] = useState(false);
-  const [jsonOutput, setJsonOutput] = useState(null);
+  const [jobId, setJobId] = useState(null);
+  const [summary, setSummary] = useState(null);
   const [error, setError] = useState(null);
   const [pushStats, setPushStats] = useState(null);
   const [pushing, setPushing] = useState(false);
@@ -47,32 +63,6 @@ export default function AdminUpload({ onBack }) {
   const [processed, setProcessed] = useState(0);
   const [total, setTotal] = useState(0);
   const [etaSec, setEtaSec] = useState(null);
-
-  // lightweight summary of the parsed payload (avoids rendering the full JSON)
-  const summary = useMemo(() => {
-    if (!jsonOutput) return null;
-    const studs = jsonOutput.students || [];
-    const ov = jsonOutput.overview || {};
-    let papers = 0;
-    let named = 0;
-    for (const s of studs)
-      for (const p of s.papers || []) {
-        papers++;
-        if (p.paper_name) named++;
-      }
-    const count = (o) => (o ? Object.keys(o).length : 0);
-    return {
-      students: ov.total_students ?? studs.length,
-      papers: ov.total_papers ?? papers,
-      named,
-      colleges: count(ov.colleges),
-      programmes: count(ov.programmes),
-      batches: count(ov.batches),
-      format: ov.detected_format || "—",
-      examTypes: ov.examination_types ? Object.keys(ov.examination_types).join(", ") : "—",
-      sample: studs.slice(0, 12),
-    };
-  }, [jsonOutput]);
 
   // Download Excel states
   const [batches, setBatches] = useState([]);
@@ -90,20 +80,23 @@ export default function AdminUpload({ onBack }) {
     }
     setParsing(true);
     setError(null);
-    setJsonOutput(null);
+    setJobId(null);
+    setSummary(null);
     setPushStats(null);
     setPushDone(false);
     const formData = new FormData();
     formData.append("file", pdfFile);
 
     try {
-      const res = await fetch("http://localhost:8000/parse", {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) throw new Error("Failed to parse PDF");
-      const data = await res.json();
-      setJsonOutput(data);
+      const res = await fetch("/api/ingest", { method: "POST", body: formData });
+      if (res.status === 401) throw new Error("Session expired — sign in again.");
+      if (!res.ok) throw new Error("Failed to upload PDF");
+      const { job_id } = await res.json();
+      setJobId(job_id);
+      // The server parses in the background; wait for the review summary.
+      const job = await pollJob(job_id, ["parsed"]);
+      setSummary(job.summary);
+      setTotal(job.total);
     } catch (err) {
       setError(err.message || "Unknown error");
     } finally {
@@ -112,75 +105,54 @@ export default function AdminUpload({ onBack }) {
   }
 
   async function handlePushToDb() {
-    const allStudents = jsonOutput?.students || [];
-    const metadata = jsonOutput?.metadata;
-    const totalStudents = allStudents.length;
-    if (!totalStudents) return;
+    if (!jobId) return;
 
     setPushing(true);
     setPushStats(null);
     setPushDone(false);
     setProgress(0);
     setProcessed(0);
-    setTotal(totalStudents);
     setEtaSec(null);
-
-    // Publish in batches so we get real progress and never send one huge body.
-    const CHUNK = 75;
-    const agg = {
-      students: 0,
-      papers: 0,
-      results: 0,
-      sgpa_records: 0,
-      cgpa_records: 0,
-      errors: [],
-    };
     const startedAt = Date.now();
 
-    for (let i = 0; i < totalStudents; i += CHUNK) {
-      const chunk = allStudents.slice(i, i + CHUNK);
-      try {
-        const res = await fetch("/api/push-to-db", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ students: chunk, metadata }),
-        });
-        const resp = await res.json();
-        const st = resp.stats;
-        if (st) {
-          agg.students += st.students || 0;
-          agg.papers += st.papers || 0;
-          agg.results += st.results || 0;
-          agg.sgpa_records += st.sgpa_records || 0;
-          agg.cgpa_records += st.cgpa_records || 0;
-          if (st.errors?.length) agg.errors.push(...st.errors);
-        }
-        if (resp.ok === false && resp.error)
-          agg.errors.push(`Batch at ${i + 1}: ${resp.error}`);
-      } catch (e) {
-        agg.errors.push(`Batch at ${i + 1}: ${e.message}`);
+    try {
+      const res = await fetch(`/api/ingest/${jobId}/publish`, { method: "POST" });
+      if (res.status === 401) throw new Error("Session expired — sign in again.");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || "Failed to start publishing");
       }
 
-      const done = Math.min(i + CHUNK, totalStudents);
-      const elapsed = (Date.now() - startedAt) / 1000;
-      const rate = done / elapsed; // students per second
-      setProcessed(done);
-      setProgress(Math.round((done / totalStudents) * 100));
-      setEtaSec(rate > 0 ? Math.round((totalStudents - done) / rate) : null);
-      setPushStats({ ...agg });
-    }
+      const job = await pollJob(jobId, ["done"], (j) => {
+        const done = j.processed || 0;
+        const tot = j.total || 1;
+        const elapsed = (Date.now() - startedAt) / 1000;
+        const rate = done / Math.max(elapsed, 0.001);
+        setProcessed(done);
+        setTotal(j.total || 0);
+        setProgress(Math.round((done / tot) * 100));
+        setEtaSec(rate > 0 && done > 0 ? Math.round((tot - done) / rate) : null);
+        if (j.stats) setPushStats(j.stats);
+      });
 
-    setEtaSec(0);
-    setPushDone(true);
-    setPushing(false);
-    const ok = agg.errors.length === 0;
-    setTimeout(() => {
-      alert(
-        ok
-          ? `Published ${agg.students} students to the database.`
-          : `Finished with ${agg.errors.length} issue(s). ${agg.students} students published.`
-      );
-    }, 100);
+      setProcessed(job.total || 0);
+      setProgress(100);
+      setEtaSec(0);
+      if (job.stats) setPushStats(job.stats);
+      setPushDone(true);
+      const errs = job.stats?.errors?.length || 0;
+      setTimeout(() => {
+        alert(
+          errs === 0
+            ? `Published ${job.stats?.students ?? 0} students to the database.`
+            : `Finished with ${errs} issue(s). ${job.stats?.students ?? 0} students published.`
+        );
+      }, 100);
+    } catch (err) {
+      setError(err.message || "Unknown error");
+    } finally {
+      setPushing(false);
+    }
   }
 
   // Fetch all batches on component mount
@@ -389,7 +361,7 @@ export default function AdminUpload({ onBack }) {
 
           {/* ── Right column · review & publish ────────────────── */}
           <div className="flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pl-1 [scrollbar-width:thin]">
-            {!jsonOutput ? (
+            {!summary ? (
               <div className="flex flex-1 items-center justify-center rounded-[2px] border border-dashed border-rule-2 px-6 py-16">
                 <p className="max-w-xs text-center font-sans text-sm leading-relaxed text-ink-3">
                   Upload a tabulation PDF on the left to review the parsed
@@ -438,8 +410,8 @@ export default function AdminUpload({ onBack }) {
                             <td className="px-3 py-1.5 font-sans text-[12px] text-ink-2">{s.name}</td>
                             <td className="px-3 py-1.5 font-sans text-[12px] text-ink-3">{s.page_stream || s.page_programme_name || "—"}</td>
                             <td className="px-3 py-1.5 text-right font-mono text-[12px] text-ink-2">{s.page_semester_num || "—"}</td>
-                            <td className="px-3 py-1.5 text-right font-mono text-[12px] text-ink-2">{(s.papers || []).length}</td>
-                            <td className="px-3 py-1.5 text-right font-mono text-[12px] text-accent">{s.semester_sgpas?.[0]?.sgpa ?? "—"}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-[12px] text-ink-2">{s.papers ?? "—"}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-[12px] text-accent">{s.sgpa ?? "—"}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -451,7 +423,7 @@ export default function AdminUpload({ onBack }) {
 
             <div className="mt-6">
               <button
-                disabled={!jsonOutput || pushing}
+                disabled={!jobId || pushing || pushDone}
                 onClick={handlePushToDb}
                 className={BTN_PRIMARY}
               >
@@ -492,7 +464,7 @@ export default function AdminUpload({ onBack }) {
                 </div>
                 {pushing && (
                   <p className="mt-2 font-sans text-[12px] text-ink-3">
-                    Publishing in batches — keep this tab open until it finishes.
+                    Publishing on the server — it finishes even if this tab closes.
                   </p>
                 )}
               </div>
