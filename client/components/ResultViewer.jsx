@@ -348,6 +348,15 @@ export default function ResultViewer() {
       <div className="mx-auto flex h-full w-full max-w-[96rem] flex-col px-6 py-6 sm:px-10 lg:py-6">
         <Masthead className="shrink-0" />
 
+        <nav className="no-print mt-2.5 flex shrink-0 gap-6">
+          <a href="/stats" className="font-sans text-[11px] font-medium uppercase tracking-[0.16em] text-accent underline-offset-4 hover:underline">
+            Batch statistics →
+          </a>
+          <a href="/simulator" className="font-sans text-[11px] font-medium uppercase tracking-[0.16em] text-accent underline-offset-4 hover:underline">
+            CGPA simulator →
+          </a>
+        </nav>
+
         {/* ── Lookup ───────────────────────────────────────────── */}
         <form onSubmit={handleSubmit} className="no-print mt-4 shrink-0">
           <label htmlFor="enrollment" className="block">

@@ -44,6 +44,15 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
 - Internal / external / total marks, grade and credits per paper
 - SGPA per semester and a running CGPA
 
+**Analytics** — `client/app/stats/page.jsx` and `client/app/simulator/page.jsx`
+
+- **Batch statistics** (`/stats`) — average SGPA per semester, average CGPA, pass
+  percentage (best attempt per paper), grade distribution, CGPA distribution and
+  % above 8/9. Top/bottom-10 performer lists appear only for a signed-in admin.
+- **CGPA simulator** (`/simulator`) — enter expected grades or marks for upcoming
+  papers and see the projected SGPA/CGPA, optionally combined with the stored
+  record for an enrollment number.
+
 **Admin** — `client/app/admin/page.jsx`, protected by a username/password login
 
 - **Upload & publish** — upload a result PDF; the server parses it in the
@@ -52,6 +61,11 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
 - **Export** — download a batch's results as Excel, either one semester or all
 - **Edit a record** — look up a student, correct a wrongly parsed detail;
   editing marks recomputes that semester's SGPA and the CGPA automatically
+- **Natural Language SQL Academic Assistant** — ask questions about the results
+  in plain English; a Groq-hosted model (default `openai/gpt-oss-120b`, set
+  `GROQ_API_KEY` in `server/.env`) answers by running validated, read-only SQL
+  (SELECT-only, read-only transaction, statement timeout, 50-row cap) and every
+  executed query is shown alongside the answer
 
 ### Admin authentication
 
@@ -177,6 +191,9 @@ it via a rewrite in `next.config.mjs`, so browser requests stay same-origin.
 | `/api/ingest/{job_id}/publish` | POST | admin | Write the parsed records to the database |
 | `/api/admin/edit` | POST | admin | `op: "student"` edits an identity field; `op: "result"` edits marks/grade and recomputes |
 | `/api/download-excel` | GET | admin | `?batch=YYYY&semester=N`, or `&downloadAll=true` for the whole batch |
+| `/api/stats` | GET | public* | `?batch=YYYY` — batch aggregates; *top/bottom performers only with an admin session |
+| `/api/cgpa-simulator` | POST | public | what-if papers → projected SGPA/CGPA (optionally combined with a stored record) |
+| `/api/admin/chat` | POST | admin | Natural Language SQL Academic Assistant (Groq) — plain-English question → read-only SQL → answer |
 
 ## Data model
 

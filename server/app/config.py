@@ -34,6 +34,10 @@ ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 AUTH_SECRET = os.environ.get("AUTH_SECRET", "")
 
+# Natural Language SQL Academic Assistant (Groq)
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+
 # Session cookie: name + lifetime. The Next.js middleware reads the same name.
 SESSION_COOKIE = "ipu_admin_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600

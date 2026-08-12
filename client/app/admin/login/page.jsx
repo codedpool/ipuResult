@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 const BTN_PRIMARY =
   'inline-flex items-center justify-center rounded-[2px] bg-accent px-5 py-2.5 font-sans text-[11px] font-medium uppercase tracking-[0.18em] text-paper transition-colors hover:bg-accent-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-50';
 const INPUT =
-  'w-full rounded-[2px] border border-rule-2 bg-surface px-3 py-2.5 font-sans text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none';
+  'w-full rounded-[2px] border border-rule-2 bg-surface px-3 py-2.5 font-sans text-base text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none sm:text-sm';
 
 function Eyebrow({ children, className = '' }) {
   return (

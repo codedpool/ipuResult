@@ -1,0 +1,152 @@
+"""Batch statistics — aggregates over published results.
+
+Public aggregates; top/bottom performer lists (which name students) are
+included only when the request carries a valid admin session.
+
+Correctness notes baked into the queries:
+- Pass/failure uses BEST-ATTEMPT semantics per (student, paper): the same
+  paper can appear in a regular and a reappear exam session; a paper counts
+  as passed if ANY attempt passed, and failed only if NO attempt did.
+- The same semester is stored as "01" in some PDFs and "1" in others; groups
+  are coalesced on the normalized number.
+- Stats only reflect what has been ingested; the response reports coverage
+  (student count, semesters present) so partial batches aren't misread.
+"""
+from collections import defaultdict
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import bindparam, text
+from sqlalchemy.orm import Session
+
+from app.auth import verify_token
+from app.config import SESSION_COOKIE
+from app.db import get_db
+from app.models import Batch
+from app.routes.batch_info import norm_sem
+
+router = APIRouter(prefix="/api", tags=["stats"])
+
+PASSING_GRADES = ("O", "A+", "A", "B+", "B", "C", "P")
+GRADE_ORDER = ["O", "A+", "A", "B+", "B", "C", "P", "F"]
+CGPA_BINS = [(9, 10), (8, 9), (7, 8), (6, 7), (5, 6), (0, 5)]
+
+
+@router.get("/stats")
+def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
+    batch_record = db.query(Batch).filter(Batch.year == batch).first()
+    if batch_record is None:
+        return JSONResponse({"error": "Batch not found"}, status_code=404)
+    bid = batch_record.id
+
+    is_admin = verify_token(request.cookies.get(SESSION_COOKIE)) is not None
+
+    # ── coverage + CGPA aggregates ─────────────────────────────────
+    row = db.execute(text(
+        'SELECT COUNT(*) AS students, COUNT(cgpa) AS with_cgpa, '
+        'AVG(cgpa) AS avg_cgpa, '
+        'SUM(CASE WHEN cgpa > 8 THEN 1 ELSE 0 END) AS gt8, '
+        'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9 '
+        'FROM "Student" WHERE "batchId" = :bid'), {"bid": bid}).mappings().one()
+    students, with_cgpa = row["students"], row["with_cgpa"]
+    avg_cgpa = round(float(row["avg_cgpa"]), 2) if row["avg_cgpa"] is not None else None
+
+    # ── CGPA histogram ─────────────────────────────────────────────
+    cgpas = [r[0] for r in db.execute(text(
+        'SELECT cgpa FROM "Student" WHERE "batchId" = :bid AND cgpa IS NOT NULL'),
+        {"bid": bid})]
+    distribution = []
+    for lo, hi in CGPA_BINS:
+        n = sum(1 for c in cgpas if (lo <= c <= hi if hi == 10 else lo <= c < hi))
+        distribution.append({
+            "range": f"{lo}–{hi}", "count": n,
+            "pct": round(100 * n / len(cgpas), 1) if cgpas else 0.0,
+        })
+
+    # ── average SGPA per semester (coalescing "01"/"1") ────────────
+    sem_rows = db.execute(text(
+        'SELECT g.semester, SUM(g.sgpa) AS total, COUNT(*) AS n '
+        'FROM "StudentSgpa" g JOIN "Student" s ON s.id = g.student_id '
+        'WHERE s."batchId" = :bid GROUP BY g.semester'), {"bid": bid}).mappings()
+    merged = defaultdict(lambda: [0.0, 0])
+    for r in sem_rows:
+        key = norm_sem(r["semester"])
+        merged[key][0] += float(r["total"])
+        merged[key][1] += r["n"]
+    semester_avg_sgpa = [
+        {"semester": sem, "avg_sgpa": round(tot / n, 2), "students": n}
+        for sem, (tot, n) in sorted(
+            merged.items(), key=lambda kv: int(kv[0]) if kv[0].isdigit() else 99)
+        if n > 0
+    ]
+
+    # ── pass / failure %, best attempt per (student, paper) ────────
+    pass_stmt = text(
+        'SELECT COUNT(*) AS pairs, COALESCE(SUM(q.passed), 0) AS passed FROM ('
+        '  SELECT sr."studentId", sr."paperId", '
+        '         MAX(CASE WHEN sr.grade IN :good '
+        '                   OR (sr.grade NOT IN :known AND sr.total_marks >= 40) '
+        '              THEN 1 ELSE 0 END) AS passed '
+        '  FROM "StudentResult" sr JOIN "Student" s ON s.id = sr."studentId" '
+        '  WHERE s."batchId" = :bid '
+        '  GROUP BY sr."studentId", sr."paperId") q'
+    ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
+    pass_row = db.execute(pass_stmt, {
+        "bid": bid, "good": list(PASSING_GRADES),
+        "known": list(PASSING_GRADES) + ["F"],
+    }).mappings().one()
+    pairs, passed = pass_row["pairs"], int(pass_row["passed"])
+    pass_pct = round(100 * passed / pairs, 2) if pairs else None
+    fail_pct = round(100 - pass_pct, 2) if pass_pct is not None else None
+
+    # ── grade distribution (all recorded attempts) ─────────────────
+    grade_rows = db.execute(text(
+        'SELECT sr.grade, COUNT(*) AS n '
+        'FROM "StudentResult" sr JOIN "Student" s ON s.id = sr."studentId" '
+        'WHERE s."batchId" = :bid GROUP BY sr.grade'), {"bid": bid}).mappings()
+    counts = {r["grade"]: r["n"] for r in grade_rows}
+    total_results = sum(counts.values())
+    grade_distribution = [
+        {"grade": g, "count": counts.get(g, 0),
+         "pct": round(100 * counts.get(g, 0) / total_results, 1) if total_results else 0.0}
+        for g in GRADE_ORDER
+    ]
+    other = sum(n for g, n in counts.items() if g not in GRADE_ORDER)
+    if other:
+        grade_distribution.append({
+            "grade": "Other", "count": other,
+            "pct": round(100 * other / total_results, 1)})
+
+    payload = {
+        "batch": batch,
+        "coverage": {
+            "students": students,
+            "students_with_cgpa": with_cgpa,
+            "semesters_ingested": [s["semester"] for s in semester_avg_sgpa],
+            "total_results": total_results,
+        },
+        "avg_cgpa": avg_cgpa,
+        "cgpa_above_8_pct": round(100 * int(row["gt8"]) / with_cgpa, 2) if with_cgpa else None,
+        "cgpa_above_9_pct": round(100 * int(row["gt9"]) / with_cgpa, 2) if with_cgpa else None,
+        "pass_pct": pass_pct,
+        "fail_pct": fail_pct,
+        "semester_avg_sgpa": semester_avg_sgpa,
+        "grade_distribution": grade_distribution,
+        "cgpa_distribution": distribution,
+    }
+
+    # ── top / bottom performers (admin only — names students) ──────
+    if is_admin:
+        def performers(order: str):
+            rows = db.execute(text(
+                'SELECT roll_number, name, cgpa FROM "Student" '
+                'WHERE "batchId" = :bid AND cgpa IS NOT NULL '
+                f'ORDER BY cgpa {order}, roll_number ASC LIMIT 10'),
+                {"bid": bid}).mappings()
+            return [{"roll_number": r["roll_number"], "name": r["name"],
+                     "cgpa": r["cgpa"]} for r in rows]
+        payload["top_performers"] = performers("DESC")
+        payload["bottom_performers"] = performers("ASC")
+
+    return payload
