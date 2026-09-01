@@ -32,6 +32,22 @@ PASSING_GRADES = ("O", "A+", "A", "B+", "B", "C", "P")
 GRADE_ORDER = ["O", "A+", "A", "B+", "B", "C", "P", "F"]
 CGPA_BINS = [(9, 10), (8, 9), (7, 8), (6, 7), (5, 6), (0, 5)]
 
+# A batch needs at least this many students before its statistics mean
+# anything. Below it, the "batch" is usually just stray reappear candidates
+# from an old year who happened to appear in a newer result PDF.
+MIN_STUDENTS = 100
+
+
+@router.get("/stats/batches")
+def stats_batches(db: Session = Depends(get_db)):
+    """Batches with enough published data to show statistics for."""
+    rows = db.execute(text(
+        'SELECT b.year, COUNT(s.id) AS students '
+        'FROM "Batch" b JOIN "Student" s ON s."batchId" = b.id '
+        'GROUP BY b.year HAVING COUNT(s.id) >= :min '
+        'ORDER BY b.year DESC'), {"min": MIN_STUDENTS}).mappings()
+    return {"batches": [{"year": r["year"], "students": r["students"]} for r in rows]}
+
 
 @router.get("/stats")
 def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
@@ -50,6 +66,11 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
         'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9 '
         'FROM "Student" WHERE "batchId" = :bid'), {"bid": bid}).mappings().one()
     students, with_cgpa = row["students"], row["with_cgpa"]
+    if students < MIN_STUDENTS:
+        return JSONResponse(
+            {"error": f"Not enough published data for batch {batch} — statistics "
+                      "are shown only for batches with substantial ingested results."},
+            status_code=422)
     avg_cgpa = round(float(row["avg_cgpa"]), 2) if row["avg_cgpa"] is not None else None
 
     # ── CGPA histogram ─────────────────────────────────────────────

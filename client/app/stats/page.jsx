@@ -89,7 +89,8 @@ export default function StatsPage() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetch("/api/batch-info")
+    // only batches with enough ingested data to be statistically meaningful
+    fetch("/api/stats/batches")
       .then((r) => r.json())
       .then((d) => setBatches(d.batches || []))
       .catch(() => {});
@@ -132,7 +133,10 @@ export default function StatsPage() {
                 value={batch}
                 onChange={setBatch}
                 placeholder="Select a batch"
-                options={batches.map((b) => ({ value: b, label: `Batch ${b}` }))}
+                options={batches.map((b) => ({
+                  value: b.year,
+                  label: `Batch ${b.year} · ${b.students.toLocaleString()} students`,
+                }))}
               />
             </div>
           </div>
