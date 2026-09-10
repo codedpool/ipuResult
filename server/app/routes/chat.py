@@ -28,7 +28,7 @@ from app.db import engine
 router = APIRouter(prefix="/api/admin", tags=["assistant"])
 
 MAX_ROWS = 50
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 8
 STATEMENT_TIMEOUT_MS = 15000
 
 FORBIDDEN = re.compile(
@@ -55,13 +55,27 @@ Domain rules:
 - Grades: O=10, A+=9, A=8, B+=7, B=6, C=5, P=4, F=0 grade points. Passing
   grades are O, A+, A, B+, B, C, P. When grade is not one of these known
   letters, a paper counts as passed if total_marks >= 40.
-- The SAME semester may be stored as '1' and '01' (different PDFs). When
-  grouping or filtering by semester, normalize: use
-  ltrim(semester, '0') or CAST(regexp_replace(semester, '\\D', '', 'g') AS INT).
+- The SAME semester may be stored as '1' and '01' (different PDFs). A
+  result's semester comes from its ExamSession: join
+  "StudentResult"."examSessionId" = "ExamSession".id and normalize with
+  CAST(regexp_replace("ExamSession".semester, '\\D', '', 'g') AS INT).
 - A student can have MULTIPLE results for the same paper (regular + reappear
   exam sessions). For pass/fail questions use the best attempt per
-  (studentId, paperId), e.g. GROUP BY with MAX(...).
+  (studentId, paperId). Pattern for "failed papers" per student:
+    SELECT "studentId", COUNT(*) AS failed FROM (
+      SELECT sr."studentId", sr."paperId",
+             MAX(CASE WHEN sr.grade IN ('O','A+','A','B+','B','C','P')
+                       OR (sr.grade NOT IN ('O','A+','A','B+','B','C','P','F')
+                           AND sr.total_marks >= 40)
+                  THEN 1 ELSE 0 END) AS passed
+      FROM "StudentResult" sr GROUP BY sr."studentId", sr."paperId") q
+    WHERE passed = 0 GROUP BY "studentId"
 - Batch year lives in "Batch".year; join "Student"."batchId" = "Batch".id.
+- Searching people/colleges/programmes/papers by name: use ILIKE '%text%'
+  (names are stored in UPPERCASE).
+- Percentages: multiply by 100.0 (not 100) so the division stays float, and
+  guard denominators with NULLIF(x, 0).
+- cgpa can be NULL — filter cgpa IS NOT NULL for averages, toppers, rankings.
 - Always end queries with LIMIT (max 50) unless using a single aggregate.
 """
 
@@ -81,8 +95,15 @@ Rules:
   unusually low (an average CGPA of 3.7 is normal here). NEVER adjust a number
   because it seems implausible — report exactly what the query returned.
 - If a question is ambiguous, choose the most reasonable interpretation and say what you assumed.
-- Answer concisely in plain English with the key numbers. Do not show the SQL in your answer text \
-(the interface displays it separately)."""
+- If a query errors or returns something surprising, fix the SQL and retry rather than giving up.
+
+Answer format (GitHub-flavoured Markdown, rendered in the interface):
+- Lead with a one-sentence answer; bold the key numbers (e.g. **3.74**).
+- For multi-row results (rankings, comparisons, per-semester breakdowns) present a Markdown \
+table with clear column headers instead of prose.
+- Use a short bullet list when comparing two or three quantities; keep any closing caveat to \
+one line.
+- Do not show the SQL in your answer text (the interface displays it separately)."""
 
 RUN_SQL_TOOL = {
     "type": "function",
@@ -185,7 +206,7 @@ def chat(body: ChatBody, _admin: str = Depends(require_admin)):
                 tools=[RUN_SQL_TOOL],
                 tool_choice="auto",
                 temperature=0,
-                max_tokens=1024,
+                max_tokens=2048,
             )
             msg = resp.choices[0].message
             if not msg.tool_calls:

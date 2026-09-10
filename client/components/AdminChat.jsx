@@ -1,5 +1,41 @@
 'use client';
 import React, { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+/* Markdown renderer for assistant answers, styled to the Examination
+   Record theme. Keeps tables scrollable and numbers in mono. */
+const MD_COMPONENTS = {
+  p: (props) => <p className="my-1.5 leading-relaxed first:mt-0 last:mb-0" {...props} />,
+  strong: (props) => <strong className="font-semibold text-accent" {...props} />,
+  em: (props) => <em className="italic" {...props} />,
+  ul: (props) => <ul className="my-1.5 list-disc space-y-1 pl-5" {...props} />,
+  ol: (props) => <ol className="my-1.5 list-decimal space-y-1 pl-5" {...props} />,
+  li: (props) => <li className="leading-relaxed" {...props} />,
+  code: (props) => (
+    <code className="rounded-[2px] bg-rule/50 px-1 py-0.5 font-mono text-[12px] text-ink" {...props} />
+  ),
+  pre: (props) => (
+    <pre className="my-2 overflow-x-auto rounded-[2px] border border-rule bg-paper/60 p-2.5 font-mono text-[12px] leading-relaxed" {...props} />
+  ),
+  h1: (props) => <p className="mt-2 mb-1 font-semibold text-ink" {...props} />,
+  h2: (props) => <p className="mt-2 mb-1 font-semibold text-ink" {...props} />,
+  h3: (props) => <p className="mt-2 mb-1 font-semibold text-ink" {...props} />,
+  a: (props) => <a className="text-accent underline underline-offset-2" {...props} />,
+  hr: () => <div className="my-2 h-px bg-rule" />,
+  table: (props) => (
+    <div className="my-2 overflow-x-auto rounded-[2px] border border-rule">
+      <table className="w-full border-collapse" {...props} />
+    </div>
+  ),
+  thead: (props) => <thead className="bg-paper/70" {...props} />,
+  th: (props) => (
+    <th className="border-b border-rule px-2.5 py-1.5 text-left font-sans text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-3" {...props} />
+  ),
+  td: (props) => (
+    <td className="border-b border-rule/60 px-2.5 py-1.5 font-mono text-[12px] tabular-nums text-ink-2 last:border-b-0" {...props} />
+  ),
+};
 
 const BTN_PRIMARY =
   "inline-flex items-center justify-center rounded-[2px] bg-accent px-5 py-2.5 font-sans text-[11px] font-medium uppercase tracking-[0.18em] text-paper transition-colors hover:bg-accent-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-50";
@@ -150,8 +186,10 @@ export default function AdminChat({ onBack }) {
               ) : (
                 <div className="max-w-full sm:max-w-[92%]">
                   <Eyebrow>Assistant</Eyebrow>
-                  <div className="mt-1 whitespace-pre-wrap rounded-[3px] border border-rule-2 bg-surface px-4 py-3 font-sans text-[13.5px] leading-relaxed text-ink">
-                    {m.content}
+                  <div className="mt-1 rounded-[3px] border border-rule-2 bg-surface px-4 py-3 font-sans text-[13.5px] leading-relaxed text-ink">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>
+                      {m.content}
+                    </ReactMarkdown>
                   </div>
                   {m.queries?.map((q, j) => (
                     <QueryDetails key={j} q={q} index={j} />
