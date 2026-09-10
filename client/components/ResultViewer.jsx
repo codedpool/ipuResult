@@ -24,6 +24,15 @@ const GRADE_CLASS = {
   muted: "text-ink-3",
 };
 
+const GRADE_POINTS = { O: 10, "A+": 9, A: 8, "B+": 7, B: 6, C: 5, P: 4, F: 0 };
+
+function gradePoint(grade) {
+  const normalized = String(grade ?? "").trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(GRADE_POINTS, normalized)
+    ? GRADE_POINTS[normalized]
+    : null;
+}
+
 function fmtMark(v) {
   return v === null || v === undefined || v === "" ? "—" : v;
 }
@@ -968,6 +977,7 @@ function SemesterPrintBlock({ sem, rows, sgpa, examName }) {
             <Th className="text-right">Ext</Th>
             <Th className="text-right">Total</Th>
             <Th className="text-right">Grade</Th>
+            <Th className="text-right">Point</Th>
           </tr>
         </thead>
         <tbody>
@@ -1030,6 +1040,9 @@ function MarkCells({ r }) {
       <Td className={`text-right font-mono font-medium ${GRADE_CLASS[tone]}`}>
         {r.grade || "—"}
       </Td>
+      <Td className="text-right font-mono tabular-nums font-medium text-ink">
+        {gradePoint(r.grade) ?? "—"}
+      </Td>
     </>
   );
 }
@@ -1083,6 +1096,7 @@ function Marksheet({ rows, onRowClick, rowClickable }) {
             <Th className="text-right">Ext</Th>
             <Th className="text-right">Total</Th>
             <Th className="text-right">Grade</Th>
+            <Th className="text-right">Point</Th>
           </tr>
         </thead>
         <tbody
