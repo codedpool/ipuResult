@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 
 /* ── grade semantics ─────────────────────────────────────────────
    Distinction grades read in the examination-green accent, failing /
@@ -23,18 +23,6 @@ const GRADE_CLASS = {
   pass: "text-ink",
   muted: "text-ink-3",
 };
-
-// University grade-point scale used for the marksheet and SGPA calculation.
-// Keep this visible beside each letter grade so students can read their result
-// without having to infer the numeric point from the SGPA.
-const GRADE_POINTS = { O: 10, "A+": 9, A: 8, "B+": 7, B: 6, C: 5, P: 4, F: 0 };
-
-function gradePoint(grade) {
-  const normalized = String(grade ?? "").trim().toUpperCase();
-  return Object.prototype.hasOwnProperty.call(GRADE_POINTS, normalized)
-    ? GRADE_POINTS[normalized]
-    : null;
-}
 
 function fmtMark(v) {
   return v === null || v === undefined || v === "" ? "—" : v;
@@ -356,7 +344,7 @@ export default function ResultViewer() {
   }
 
   return (
-    <main className="min-h-dvh bg-paper text-ink">
+    <main className="bg-paper text-ink lg:h-dvh lg:overflow-hidden">
       <div className="mx-auto flex h-full w-full max-w-[96rem] flex-col px-6 py-6 sm:px-10 lg:py-6">
         <Masthead className="shrink-0" />
 
@@ -627,9 +615,9 @@ export function ResultRecord({ student, onReset, edit }) {
   }
 
   return (
-    <article className="reveal mt-5 grid grid-cols-1 gap-x-16 gap-y-6 lg:mt-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+    <article className="reveal mt-5 grid grid-cols-1 gap-x-16 gap-y-6 lg:mt-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
       {/* ── Candidate (sidebar) ──────────────────────────── */}
-      <aside>
+      <aside className="lg:h-full lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin]">
         <Eyebrow>Candidate</Eyebrow>
         <div className="mt-1.5 flex items-start gap-2">
           <h2 className="font-display text-[1.55rem] leading-tight text-ink">
@@ -708,7 +696,7 @@ export function ResultRecord({ student, onReset, edit }) {
       </aside>
 
       {/* ── Results (tabbed by semester) ─────────────────── */}
-      <div>
+      <div className="flex flex-col lg:h-full lg:min-h-0">
         {semesters.length === 0 ? (
           <p className="font-sans text-sm text-ink-3">
             No results are on record for this candidate yet.
@@ -751,7 +739,7 @@ export function ResultRecord({ student, onReset, edit }) {
                 <div
                   role="tabpanel"
                   key="all"
-                  className="tab-fade mt-4 print:hidden"
+                  className="tab-fade mt-4 print:hidden lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"
                 >
                   <div className="flex shrink-0 items-end justify-between gap-4 border-b-2 border-ink/85 pb-1.5">
                     <div>
@@ -793,7 +781,7 @@ export function ResultRecord({ student, onReset, edit }) {
               <div
                 role="tabpanel"
                 key={activeEntry[0]}
-                className="tab-fade mt-4"
+                className="tab-fade mt-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"
               >
                 <div className="flex shrink-0 items-end justify-between gap-4 border-b-2 border-ink/85 pb-1.5">
                   <div>
@@ -883,7 +871,7 @@ function Particular({ label, value, mono = false, onEdit }) {
    the page's no-scroll, viewport-fit feel even with many semesters. */
 function OverviewTable({ semesters, sgpaFor, onPick }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
       <table className="w-full min-w-[34rem] border-collapse">
         <thead className="sticky top-0 z-10 bg-paper">
           <tr className="text-ink-3">
@@ -980,7 +968,6 @@ function SemesterPrintBlock({ sem, rows, sgpa, examName }) {
             <Th className="text-right">Ext</Th>
             <Th className="text-right">Total</Th>
             <Th className="text-right">Grade</Th>
-            <Th className="text-right">Point</Th>
           </tr>
         </thead>
         <tbody>
@@ -1025,7 +1012,7 @@ function MarkCells({ r }) {
           </sup>
         )}
       </Td>
-      <Td className="overflow-hidden truncate whitespace-nowrap text-left font-sans text-ink-2">
+      <Td className="text-left font-sans text-ink-2">
         {r.paper?.name && r.paper.name !== "-" ? r.paper.name : "—"}
       </Td>
       <Td className="text-right font-mono tabular-nums text-ink-2">
@@ -1043,9 +1030,6 @@ function MarkCells({ r }) {
       <Td className={`text-right font-mono font-medium ${GRADE_CLASS[tone]}`}>
         {r.grade || "—"}
       </Td>
-      <Td className="text-right font-mono tabular-nums font-medium text-ink">
-        {gradePoint(r.grade) ?? "—"}
-      </Td>
     </>
   );
 }
@@ -1054,11 +1038,43 @@ function MarkCells({ r }) {
    long semester stays on one screen without scrolling — in both views. In edit
    mode each row is clickable and opens the floating editor (no layout change). */
 function Marksheet({ rows, onRowClick, rowClickable }) {
+  const wrapRef = useRef(null);
+  const headRef = useRef(null);
+  const [rowH, setRowH] = useState(null); // px on lg; null = natural
+
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    function fit() {
+      if (window.innerWidth < 1024) {
+        setRowH(null); // mobile keeps natural rows + normal page scroll
+        return;
+      }
+      const avail = wrap.clientHeight;
+      const head = headRef.current?.offsetHeight ?? 32;
+      const n = Math.max(rows.length, 1);
+      setRowH(Math.max(14, Math.min(34, Math.floor((avail - head) / n))));
+    }
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrap);
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [rows]);
+
+  const compact = rowH != null;
+  const small = compact && rowH < 23;
+
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[34rem] table-fixed border-collapse">
-        <MarksColumns />
-        <thead className="bg-paper">
+    <div
+      ref={wrapRef}
+      className="overflow-x-auto lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
+    >
+      <table className="w-full min-w-[34rem] border-collapse">
+        <thead ref={headRef} className="sticky top-0 z-10 bg-paper">
           <tr className="text-ink-3">
             <Th className="text-left">Code</Th>
             <Th className="text-left">Paper</Th>
@@ -1067,15 +1083,19 @@ function Marksheet({ rows, onRowClick, rowClickable }) {
             <Th className="text-right">Ext</Th>
             <Th className="text-right">Total</Th>
             <Th className="text-right">Grade</Th>
-            <Th className="text-right">Point</Th>
           </tr>
         </thead>
-        <tbody>
+        <tbody
+          className={`${compact ? "[&_td]:py-0 " : ""}${
+            small ? "[&_td]:text-[11px]" : ""
+          }`}
+        >
           {rows.map((r) => {
             const clickable = rowClickable ? rowClickable(r) : false;
             return (
               <tr
                 key={r.id}
+                style={compact ? { height: rowH } : undefined}
                 onClick={clickable ? () => onRowClick(r) : undefined}
                 className={`border-b border-rule last:border-b-0 transition-colors hover:bg-surface ${
                   clickable ? "cursor-pointer" : ""
@@ -1098,22 +1118,6 @@ function Th({ children, className = "" }) {
     >
       {children}
     </th>
-  );
-}
-
-/* Keep the subject name useful without allowing it to crowd marks off screen. */
-function MarksColumns() {
-  return (
-    <colgroup>
-      <col className="w-[11%]" />
-      <col className="w-[28%]" />
-      <col className="w-[7%]" />
-      <col className="w-[9%]" />
-      <col className="w-[9%]" />
-      <col className="w-[11%]" />
-      <col className="w-[12%]" />
-      <col className="w-[13%]" />
-    </colgroup>
   );
 }
 
