@@ -967,9 +967,9 @@ function SemesterPrintBlock({ sem, rows, sgpa }) {
       <table className="mt-2 w-full border-collapse">
         <thead>
           <tr className="text-ink-3">
-            <Th>Code</Th>
-            <Th>Paper</Th>
-            <Th>Examination</Th>
+            <Th className="text-left">Code</Th>
+            <Th className="text-left">Paper</Th>
+            <Th className="text-left">Examination</Th>
             <Th>Cr</Th>
             <Th>Int</Th>
             <Th>Ext</Th>
@@ -1009,7 +1009,7 @@ function MarkCells({ r }) {
   const tone = gradeTone(r.grade);
   return (
     <>
-      <Td className="text-center font-mono text-ink">
+      <Td className="text-left font-mono text-ink">
         {r.paper?.code || "—"}
         {r.attempts?.length > 1 && (
           <span
@@ -1020,10 +1020,10 @@ function MarkCells({ r }) {
           </span>
         )}
       </Td>
-      <Td className="text-center font-sans text-ink-2">
+      <Td className="text-left font-sans text-ink-2">
         {r.paper?.name && r.paper.name !== "-" ? r.paper.name : "—"}
       </Td>
-      <Td className="text-center font-sans text-ink-2">
+      <Td className="text-left font-sans text-ink-2">
         {examLabel(r)}
       </Td>
       <Td className="text-center font-mono tabular-nums text-ink-2">
@@ -1057,9 +1057,9 @@ function Marksheet({ rows, onRowClick, rowClickable }) {
       <table className="w-full min-w-[44rem] border-collapse">
         <thead className="bg-paper">
           <tr className="text-ink-3">
-            <Th>Code</Th>
-            <Th>Paper</Th>
-            <Th>Examination</Th>
+            <Th className="text-left">Code</Th>
+            <Th className="text-left">Paper</Th>
+            <Th className="text-left">Examination</Th>
             <Th>Cr</Th>
             <Th>Int</Th>
             <Th>Ext</Th>
