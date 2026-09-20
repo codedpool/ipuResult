@@ -36,20 +36,20 @@ FORBIDDEN = re.compile(
     r"vacuum|analyze|comment|do|call|listen|notify|set|reset|refresh)\b", re.I)
 
 SCHEMA_DOC = """
-PostgreSQL schema (table and mixed-case column names MUST be double-quoted):
+TiDB/MySQL schema (table and mixed-case column names MUST be backtick-quoted):
 
-"College"(id, code, name)
-"Programme"(id, code, name)
-"Batch"(id, year)                      -- year is TEXT like '2022'
-"Paper"(id, code, name, credits, semester, "programmeId")
-"Student"(id, roll_number, name, sid, scheme_id, "collegeId", "programmeId",
+`College`(id, code, name)
+`Programme`(id, code, name)
+`Batch`(id, year)                      -- year is TEXT like '2022'
+`Paper`(id, code, name, credits, semester, `programmeId`)
+`Student`(id, roll_number, name, sid, scheme_id, `collegeId`, `programmeId`,
           "batchId", cgpa)             -- cgpa DOUBLE PRECISION, may be NULL
-"ExamSession"(id, exam_name, semester, "batchId", examination_type,
-              result_date, "programmeId")
-"StudentResult"(id, "studentId", "paperId", "examSessionId", internal_marks,
+`ExamSession`(id, exam_name, semester, `batchId`, examination_type,
+              result_date, `programmeId`)
+`StudentResult`(id, `studentId`, `paperId`, `examSessionId`, internal_marks,
                 external_marks, total_marks, grade, has_internal,
                 credits_secured, inserted_at)
-"StudentSgpa"(id, student_id, semester, sgpa, total_credits, created_at)
+`StudentSgpa`(id, student_id, semester, sgpa, total_credits, created_at)
 
 Domain rules:
 - Grades: O=10, A+=9, A=8, B+=7, B=6, C=5, P=4, F=0 grade points. Passing
@@ -61,20 +61,20 @@ Domain rules:
 - A student can have MULTIPLE results for the same paper (regular + reappear
   exam sessions). For pass/fail questions use the best attempt per
   (studentId, paperId), e.g. GROUP BY with MAX(...).
-- Batch year lives in "Batch".year; join "Student"."batchId" = "Batch".id.
+- Batch year lives in `Batch`.year; join `Student`.`batchId` = `Batch`.id.
 - Always end queries with LIMIT (max 50) unless using a single aggregate.
 """
 
 SYSTEM_PROMPT = f"""You are the Natural Language SQL Academic Assistant for the IPU Result Portal, \
 used by the university examination office. You answer questions about published GGSIPU results by \
-querying PostgreSQL with the run_sql tool.
+querying TiDB/MySQL with the run_sql tool.
 
 {SCHEMA_DOC}
 
 Rules:
 - Only SELECT (or WITH ... SELECT) statements. One statement per call, no semicolons.
 - Use the run_sql tool for anything factual; never invent numbers.
-- Prefer computing rounded values in SQL itself, e.g. ROUND(AVG(cgpa)::numeric, 2).
+- Prefer computing rounded values in SQL itself, e.g. ROUND(AVG(cgpa), 2).
 - Copy every number in your answer EXACTLY as it appears in the tool result — digit by
   digit, same order. Before answering, re-read the tool output and verify each figure.
 - IMPORTANT: many students in this database failed papers, so averages can look
@@ -94,7 +94,7 @@ RUN_SQL_TOOL = {
             "type": "object",
             "properties": {
                 "sql": {"type": "string",
-                        "description": "A single PostgreSQL SELECT or WITH...SELECT statement."}
+                        "description": "A single TiDB/MySQL SELECT or WITH...SELECT statement."}
             },
             "required": ["sql"],
         },
@@ -136,8 +136,15 @@ def _run_sql(sql: str) -> dict:
         return {"error": err}
     clean = sql.strip().rstrip(";").strip()
     try:
-        with engine.connect().execution_options(postgresql_readonly=True) as conn:
-            conn.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
+        with engine.connect() as conn:
+            # TiDB supports the MySQL execution-time setting. It is best-effort
+            # because managed tiers may restrict session variables; SQL
+            # validation remains the primary write-safety boundary.
+            try:
+                conn.execute(text("SET SESSION max_execution_time = :timeout"),
+                             {"timeout": STATEMENT_TIMEOUT_MS})
+            except Exception:
+                pass
             result = conn.execute(text(clean))
             cols = list(result.keys())
             fetched = result.mappings().fetchmany(MAX_ROWS + 1)

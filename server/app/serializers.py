@@ -54,6 +54,14 @@ def exam_session_json(e) -> Dict[str, Any]:
 
 
 def result_json(r: StudentResult) -> Dict[str, Any]:
+    paper = paper_json(r.paper)
+    # SchemePaper is the authoritative title/credit definition for newly
+    # ingested results. Paper remains for backward compatibility with records
+    # created before scheme-aware storage was introduced.
+    if r.schemePaper is not None:
+        paper["name"] = r.schemePaper.name
+        paper["credits"] = r.schemePaper.credits
+        paper["semester"] = r.schemePaper.semester or paper["semester"]
     return {
         "id": r.id,
         "studentId": r.studentId,
@@ -66,7 +74,7 @@ def result_json(r: StudentResult) -> Dict[str, Any]:
         "has_internal": r.has_internal,
         "credits_secured": r.credits_secured,
         "inserted_at": _iso(r.inserted_at),
-        "paper": paper_json(r.paper),
+        "paper": paper,
         "examSession": exam_session_json(r.examSession),
     }
 
@@ -92,6 +100,10 @@ def student_json(student: Student) -> Dict[str, Any]:
     return {
         "id": student.id,
         "roll_number": student.roll_number,
+        "enrollment_number": (
+            student.masterStudent.enrollment_number
+            if student.masterStudent is not None else student.roll_number
+        ),
         "name": student.name,
         "sid": student.sid,
         "scheme_id": student.scheme_id,
@@ -99,6 +111,22 @@ def student_json(student: Student) -> Dict[str, Any]:
         "programmeId": student.programmeId,
         "batchId": student.batchId,
         "cgpa": student.cgpa,
+        "academic_status": student.academic_status,
+        "current_status": (
+            student.masterStudent.current_status if student.masterStudent is not None else None
+        ),
+        "branch": (
+            {"id": student.branch.id, "name": student.branch.name}
+            if student.branch is not None else None
+        ),
+        "section": (
+            {"id": student.section.id, "name": student.section.name}
+            if student.section is not None else None
+        ),
+        "scheme": (
+            {"id": student.scheme.id, "code": student.scheme.code}
+            if student.scheme is not None else None
+        ),
         "college": college_json(student.college),
         "programme": programme_json(student.programme),
         "batch": batch_json(student.batch),
@@ -114,7 +142,12 @@ def load_student(db: Session, *, roll_number: Optional[str] = None,
         selectinload(Student.college),
         selectinload(Student.programme),
         selectinload(Student.batch),
+        selectinload(Student.masterStudent),
+        selectinload(Student.branch),
+        selectinload(Student.section),
+        selectinload(Student.scheme),
         selectinload(Student.studentResults).selectinload(StudentResult.paper),
+        selectinload(Student.studentResults).selectinload(StudentResult.schemePaper),
         selectinload(Student.studentResults).selectinload(StudentResult.examSession),
         selectinload(Student.sgpaHistory),
     )

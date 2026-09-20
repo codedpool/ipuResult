@@ -3,8 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider = "mysql"
+  url      = env("DATABASE_URL_MYSQL")
 }
 
 model College {
@@ -12,6 +12,7 @@ model College {
   code     String    @unique
   name     String
   students Student[]
+  sections Section[]
 }
 
 model Programme {
@@ -21,6 +22,8 @@ model Programme {
   papers      Paper[]
   students    Student[]
   ExamSession ExamSession[]
+  branches    Branch[]
+  schemes     Scheme[]
 }
 
 model Batch {
@@ -28,6 +31,58 @@ model Batch {
   year        String        @unique
   students    Student[]
   ExamSession ExamSession[]
+  sections    Section[]
+}
+
+// Permanent student identity. The enrollment number is the authoritative
+// university identifier; academic details remain on Student because they can
+// change between college records, batches, or schemes.
+model MasterStudent {
+  id                Int       @id @default(autoincrement())
+  enrollment_number String    @unique
+  name              String
+  sid               String?
+  current_status    String?
+  students          Student[]
+}
+
+model Branch {
+  id          Int       @id @default(autoincrement())
+  name        String
+  programme   Programme @relation(fields: [programmeId], references: [id])
+  programmeId Int
+  students    Student[]
+  schemes     Scheme[]
+  sections    Section[]
+
+  @@unique([programmeId, name])
+}
+
+// Sections are supplied by a college-provided supplemental import, not by the
+// result PDFs. They are scoped to college, branch, and batch.
+model Section {
+  id        Int     @id @default(autoincrement())
+  name      String
+  college   College @relation(fields: [collegeId], references: [id])
+  collegeId Int
+  branch    Branch  @relation(fields: [branchId], references: [id])
+  branchId  Int
+  batch     Batch   @relation(fields: [batchId], references: [id])
+  batchId   Int
+  students  Student[]
+
+  @@unique([collegeId, branchId, batchId, name])
+}
+
+model Scheme {
+  id          Int       @id @default(autoincrement())
+  code        String    @unique
+  programme   Programme @relation(fields: [programmeId], references: [id])
+  programmeId Int
+  branch      Branch?   @relation(fields: [branchId], references: [id])
+  branchId    Int?
+  papers      SchemePaper[]
+  students    Student[]
 }
 
 model Paper {
@@ -49,12 +104,21 @@ model Student {
   name           String
   sid            String?
   scheme_id      String?
+  masterStudent  MasterStudent? @relation(fields: [masterStudentId], references: [id])
+  masterStudentId Int?
   college        College         @relation(fields: [collegeId], references: [id])
   collegeId      Int
   programme      Programme       @relation(fields: [programmeId], references: [id])
   programmeId    Int
   batch          Batch           @relation(fields: [batchId], references: [id])
   batchId        Int
+  branch         Branch?        @relation(fields: [branchId], references: [id])
+  branchId       Int?
+  section        Section?       @relation(fields: [sectionId], references: [id])
+  sectionId      Int?
+  scheme         Scheme?        @relation(fields: [schemeId], references: [id])
+  schemeId       Int?
+  academic_status String?
   studentResults StudentResult[]
   cgpa           Float?
   sgpaHistory    StudentSgpa[]
@@ -81,6 +145,8 @@ model StudentResult {
   studentId       Int
   paper           Paper       @relation(fields: [paperId], references: [id])
   paperId         Int
+  schemePaper     SchemePaper? @relation(fields: [schemePaperId], references: [id])
+  schemePaperId   Int?
   examSession     ExamSession @relation(fields: [examSessionId], references: [id])
   examSessionId   Int
   internal_marks  Int?
@@ -92,6 +158,24 @@ model StudentResult {
   inserted_at     DateTime?   @default(now())
 
   @@unique([studentId, paperId, examSessionId])
+}
+
+// A paper as defined by one official curriculum scheme. It retains both the
+// six-digit university paper code and the legacy alpha-numeric code printed by
+// older result layouts; no cross-branch course equivalence is inferred here.
+model SchemePaper {
+  id            Int      @id @default(autoincrement())
+  scheme        Scheme   @relation(fields: [schemeId], references: [id])
+  schemeId      Int
+  official_code String
+  legacy_code   String?
+  name          String
+  credits       Int
+  semester      String?
+  results       StudentResult[]
+
+  @@unique([schemeId, official_code])
+  @@unique([schemeId, legacy_code])
 }
 
 model StudentSgpa {

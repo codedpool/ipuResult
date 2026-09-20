@@ -12,7 +12,10 @@ pandas==2.2.3              # CSV export
 
 # backend (DB access, auth, excel export)
 SQLAlchemy==2.0.51
-psycopg[binary]==3.3.4     # postgres driver (v3)
+psycopg[binary]==3.3.4     # legacy PostgreSQL driver during the transition
+PyMySQL==1.1.2             # MySQL driver for the college-hosted database
+cryptography==46.0.5       # required by PyMySQL for MySQL 8 authentication
+certifi==2025.11.12        # CA bundle for verified TiDB Cloud TLS
 python-dotenv==1.2.2       # loads server/.env
 openpyxl==3.1.5            # .xlsx writer for /api/download-excel
 groq==1.6.0                # Natural Language SQL Academic Assistant

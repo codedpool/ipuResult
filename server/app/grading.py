@@ -7,7 +7,7 @@ no usable grade or marks is excluded from SGPA entirely.
 from collections import defaultdict
 from typing import Optional
 
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import Student, StudentResult, StudentSgpa
@@ -76,15 +76,15 @@ def recompute_for_student(db: Session, student_id: int) -> None:
             den += credits
         sgpa = round(num / den, 2) if den > 0 else 0.0
 
-        stmt = pg_insert(StudentSgpa).values(
+        stmt = mysql_insert(StudentSgpa).values(
             student_id=student_id,
             semester=semester,
             sgpa=sgpa,
             total_credits=den,
         )
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["student_id", "semester"],
-            set_={"sgpa": sgpa, "total_credits": den},
+        stmt = stmt.on_duplicate_key_update(
+            sgpa=stmt.inserted.sgpa,
+            total_credits=stmt.inserted.total_credits,
         )
         db.execute(stmt)
 

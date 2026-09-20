@@ -34,6 +34,7 @@ class College(Base):
     name: Mapped[str] = mapped_column(String)
 
     students: Mapped[List["Student"]] = relationship(back_populates="college")
+    sections: Mapped[List["Section"]] = relationship(back_populates="college")
 
 
 class Programme(Base):
@@ -45,6 +46,8 @@ class Programme(Base):
 
     papers: Mapped[List["Paper"]] = relationship(back_populates="programme")
     students: Mapped[List["Student"]] = relationship(back_populates="programme")
+    branches: Mapped[List["Branch"]] = relationship(back_populates="programme")
+    schemes: Mapped[List["Scheme"]] = relationship(back_populates="programme")
 
 
 class Batch(Base):
@@ -54,6 +57,63 @@ class Batch(Base):
     year: Mapped[str] = mapped_column(String, unique=True)
 
     students: Mapped[List["Student"]] = relationship(back_populates="batch")
+    sections: Mapped[List["Section"]] = relationship(back_populates="batch")
+
+
+class MasterStudent(Base):
+    __tablename__ = "MasterStudent"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enrollment_number: Mapped[str] = mapped_column(String, unique=True)
+    name: Mapped[str] = mapped_column(String)
+    sid: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    current_status: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+
+    students: Mapped[List["Student"]] = relationship(back_populates="masterStudent")
+
+
+class Branch(Base):
+    __tablename__ = "Branch"
+    __table_args__ = (UniqueConstraint("programmeId", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    programmeId: Mapped[int] = mapped_column(ForeignKey("Programme.id"))
+
+    programme: Mapped["Programme"] = relationship(back_populates="branches")
+    students: Mapped[List["Student"]] = relationship(back_populates="branch")
+    schemes: Mapped[List["Scheme"]] = relationship(back_populates="branch")
+    sections: Mapped[List["Section"]] = relationship(back_populates="branch")
+
+
+class Section(Base):
+    __tablename__ = "Section"
+    __table_args__ = (UniqueConstraint("collegeId", "branchId", "batchId", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    collegeId: Mapped[int] = mapped_column(ForeignKey("College.id"))
+    branchId: Mapped[int] = mapped_column(ForeignKey("Branch.id"))
+    batchId: Mapped[int] = mapped_column(ForeignKey("Batch.id"))
+
+    college: Mapped["College"] = relationship(back_populates="sections")
+    branch: Mapped["Branch"] = relationship(back_populates="sections")
+    batch: Mapped["Batch"] = relationship(back_populates="sections")
+    students: Mapped[List["Student"]] = relationship(back_populates="section")
+
+
+class Scheme(Base):
+    __tablename__ = "Scheme"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String, unique=True)
+    programmeId: Mapped[int] = mapped_column(ForeignKey("Programme.id"))
+    branchId: Mapped[Optional[int]] = mapped_column(ForeignKey("Branch.id"), nullable=True)
+
+    programme: Mapped["Programme"] = relationship(back_populates="schemes")
+    branch: Mapped[Optional["Branch"]] = relationship(back_populates="schemes")
+    papers: Mapped[List["SchemePaper"]] = relationship(back_populates="scheme")
+    students: Mapped[List["Student"]] = relationship(back_populates="scheme")
 
 
 class Paper(Base):
@@ -78,14 +138,25 @@ class Student(Base):
     name: Mapped[str] = mapped_column(String)
     sid: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     scheme_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    masterStudentId: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("MasterStudent.id"), nullable=True
+    )
     collegeId: Mapped[int] = mapped_column(ForeignKey("College.id"))
     programmeId: Mapped[int] = mapped_column(ForeignKey("Programme.id"))
     batchId: Mapped[int] = mapped_column(ForeignKey("Batch.id"))
+    branchId: Mapped[Optional[int]] = mapped_column(ForeignKey("Branch.id"), nullable=True)
+    sectionId: Mapped[Optional[int]] = mapped_column(ForeignKey("Section.id"), nullable=True)
+    schemeId: Mapped[Optional[int]] = mapped_column(ForeignKey("Scheme.id"), nullable=True)
+    academic_status: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     cgpa: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     college: Mapped["College"] = relationship(back_populates="students")
     programme: Mapped["Programme"] = relationship(back_populates="students")
     batch: Mapped["Batch"] = relationship(back_populates="students")
+    masterStudent: Mapped[Optional["MasterStudent"]] = relationship(back_populates="students")
+    branch: Mapped[Optional["Branch"]] = relationship(back_populates="students")
+    section: Mapped[Optional["Section"]] = relationship(back_populates="students")
+    scheme: Mapped[Optional["Scheme"]] = relationship(back_populates="students")
     studentResults: Mapped[List["StudentResult"]] = relationship(
         back_populates="student"
     )
@@ -114,6 +185,9 @@ class StudentResult(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     studentId: Mapped[int] = mapped_column(ForeignKey("Student.id"))
     paperId: Mapped[int] = mapped_column(ForeignKey("Paper.id"))
+    schemePaperId: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("SchemePaper.id"), nullable=True
+    )
     examSessionId: Mapped[int] = mapped_column(ForeignKey("ExamSession.id"))
     internal_marks: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     external_marks: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -127,7 +201,27 @@ class StudentResult(Base):
 
     student: Mapped["Student"] = relationship(back_populates="studentResults")
     paper: Mapped["Paper"] = relationship()
+    schemePaper: Mapped[Optional["SchemePaper"]] = relationship(back_populates="results")
     examSession: Mapped["ExamSession"] = relationship()
+
+
+class SchemePaper(Base):
+    __tablename__ = "SchemePaper"
+    __table_args__ = (
+        UniqueConstraint("schemeId", "official_code"),
+        UniqueConstraint("schemeId", "legacy_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    schemeId: Mapped[int] = mapped_column(ForeignKey("Scheme.id"))
+    official_code: Mapped[str] = mapped_column(String)
+    legacy_code: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    name: Mapped[str] = mapped_column(String)
+    credits: Mapped[int] = mapped_column(Integer)
+    semester: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+
+    scheme: Mapped["Scheme"] = relationship(back_populates="papers")
+    results: Mapped[List["StudentResult"]] = relationship(back_populates="schemePaper")
 
 
 class StudentSgpa(Base):

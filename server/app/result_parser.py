@@ -25,6 +25,8 @@ class IPUResultParser:
         self.result_metadata = {}
         self.overview: Dict[str, Any] = {}
         self.scheme_names: Dict[tuple, str] = {}
+        self.scheme_papers: Dict[tuple, Dict[str, Any]] = {}
+        self.scheme_paper_codes: Dict[tuple, Dict[str, Any]] = {}
         self.format = 'old'
 
     # ------------ GRADE POINT CALCULATION ------------
@@ -282,6 +284,16 @@ class IPUResultParser:
                     j += 1
                 name = re.sub(r'\s+', ' ', ' '.join(parts)).strip()
                 if name and current_scheme:
+                    paper = {
+                        'scheme_code': current_scheme,
+                        'official_code': paper_id,
+                        'legacy_code': letter_code,
+                        'name': name,
+                        'credits': int(tok) if tok.isdigit() else 0,
+                    }
+                    self.scheme_papers[(current_scheme, paper_id)] = paper
+                    self.scheme_paper_codes[(current_scheme, paper_id)] = paper
+                    self.scheme_paper_codes[(current_scheme, letter_code)] = paper
                     names[(current_scheme, paper_id)] = name
                     names[(current_scheme, letter_code)] = name
                 i = j
@@ -294,9 +306,11 @@ class IPUResultParser:
         for student in self.students:
             scheme = student.get('scheme_id', '')
             for paper in student['papers']:
-                paper['paper_name'] = self.scheme_names.get(
-                    (scheme, paper['paper_code'])
-                )
+                definition = self.scheme_paper_codes.get((scheme, paper['paper_code']))
+                paper['paper_name'] = definition['name'] if definition else None
+                if definition:
+                    paper['scheme_paper_code'] = definition['official_code']
+                    paper['legacy_paper_code'] = definition['legacy_code']
 
     def parse_pdf(self, pdf_path: str) -> Dict[str, Any]:
         print(f"Extracting text from {pdf_path}...")
@@ -328,7 +342,8 @@ class IPUResultParser:
         return {
             'metadata': self.result_metadata,
             'overview': self.overview,
-            'students': self.students
+            'students': self.students,
+            'scheme_papers': list(self.scheme_papers.values()),
         }
 
     def _parse_students_old(self, text: str) -> None:

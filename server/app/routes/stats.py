@@ -43,7 +43,7 @@ def stats_batches(db: Session = Depends(get_db)):
     """Batches with enough published data to show statistics for."""
     rows = db.execute(text(
         'SELECT b.year, COUNT(s.id) AS students '
-        'FROM "Batch" b JOIN "Student" s ON s."batchId" = b.id '
+        'FROM `Batch` b JOIN `Student` s ON s.`batchId` = b.id '
         'GROUP BY b.year HAVING COUNT(s.id) >= :min '
         'ORDER BY b.year DESC'), {"min": MIN_STUDENTS}).mappings()
     return {"batches": [{"year": r["year"], "students": r["students"]} for r in rows]}
@@ -64,7 +64,7 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
         'AVG(cgpa) AS avg_cgpa, '
         'SUM(CASE WHEN cgpa > 8 THEN 1 ELSE 0 END) AS gt8, '
         'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9 '
-        'FROM "Student" WHERE "batchId" = :bid'), {"bid": bid}).mappings().one()
+        'FROM `Student` WHERE `batchId` = :bid'), {"bid": bid}).mappings().one()
     students, with_cgpa = row["students"], row["with_cgpa"]
     if students < MIN_STUDENTS:
         return JSONResponse(
@@ -75,7 +75,7 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
 
     # ── CGPA histogram ─────────────────────────────────────────────
     cgpas = [r[0] for r in db.execute(text(
-        'SELECT cgpa FROM "Student" WHERE "batchId" = :bid AND cgpa IS NOT NULL'),
+        'SELECT cgpa FROM `Student` WHERE `batchId` = :bid AND cgpa IS NOT NULL'),
         {"bid": bid})]
     distribution = []
     for lo, hi in CGPA_BINS:
@@ -88,8 +88,8 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
     # ── average SGPA per semester (coalescing "01"/"1") ────────────
     sem_rows = db.execute(text(
         'SELECT g.semester, SUM(g.sgpa) AS total, COUNT(*) AS n '
-        'FROM "StudentSgpa" g JOIN "Student" s ON s.id = g.student_id '
-        'WHERE s."batchId" = :bid GROUP BY g.semester'), {"bid": bid}).mappings()
+        'FROM `StudentSgpa` g JOIN `Student` s ON s.id = g.student_id '
+        'WHERE s.`batchId` = :bid GROUP BY g.semester'), {"bid": bid}).mappings()
     merged = defaultdict(lambda: [0.0, 0])
     for r in sem_rows:
         key = norm_sem(r["semester"])
@@ -105,13 +105,13 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
     # ── pass / failure %, best attempt per (student, paper) ────────
     pass_stmt = text(
         'SELECT COUNT(*) AS pairs, COALESCE(SUM(q.passed), 0) AS passed FROM ('
-        '  SELECT sr."studentId", sr."paperId", '
+        '  SELECT sr.`studentId`, sr.`paperId`, '
         '         MAX(CASE WHEN sr.grade IN :good '
         '                   OR (sr.grade NOT IN :known AND sr.total_marks >= 40) '
         '              THEN 1 ELSE 0 END) AS passed '
-        '  FROM "StudentResult" sr JOIN "Student" s ON s.id = sr."studentId" '
-        '  WHERE s."batchId" = :bid '
-        '  GROUP BY sr."studentId", sr."paperId") q'
+        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
+        '  WHERE s.`batchId` = :bid '
+        '  GROUP BY sr.`studentId`, sr.`paperId`) q'
     ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
     pass_row = db.execute(pass_stmt, {
         "bid": bid, "good": list(PASSING_GRADES),
@@ -124,8 +124,8 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
     # ── grade distribution (all recorded attempts) ─────────────────
     grade_rows = db.execute(text(
         'SELECT sr.grade, COUNT(*) AS n '
-        'FROM "StudentResult" sr JOIN "Student" s ON s.id = sr."studentId" '
-        'WHERE s."batchId" = :bid GROUP BY sr.grade'), {"bid": bid}).mappings()
+        'FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
+        'WHERE s.`batchId` = :bid GROUP BY sr.grade'), {"bid": bid}).mappings()
     counts = {r["grade"]: r["n"] for r in grade_rows}
     total_results = sum(counts.values())
     grade_distribution = [
@@ -161,8 +161,8 @@ def batch_stats(batch: str, request: Request, db: Session = Depends(get_db)):
     if is_admin:
         def performers(order: str):
             rows = db.execute(text(
-                'SELECT roll_number, name, cgpa FROM "Student" '
-                'WHERE "batchId" = :bid AND cgpa IS NOT NULL '
+                'SELECT roll_number, name, cgpa FROM `Student` '
+                'WHERE `batchId` = :bid AND cgpa IS NOT NULL '
                 f'ORDER BY cgpa {order}, roll_number ASC LIMIT 10'),
                 {"bid": bid}).mappings()
             return [{"roll_number": r["roll_number"], "name": r["name"],
