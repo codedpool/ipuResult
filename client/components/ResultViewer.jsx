@@ -493,6 +493,16 @@ function compareAttempts(a, b) {
   return (b.id || 0) - (a.id || 0);
 }
 
+/* The session name identifies the sitting; append its declared type when the
+   parser stored it separately (for example, "December 2025 · Reappear"). */
+function examLabel(r) {
+  const es = r.examSession || {};
+  const name = String(es.exam_name || "").trim();
+  const type = String(es.examination_type || "").trim();
+  if (!type || name.toLowerCase().includes(type.toLowerCase())) return name || "—";
+  return name ? `${name} · ${type}` : type;
+}
+
 /* IPU prints one subject under several codes — a scheme code ("ES157", "BS103")
    and a college/numeric code ("031157", "031103"). Two signals identify the
    same subject: the trailing 3-digit subject number (157 = Engineering Graphics)
@@ -549,7 +559,7 @@ function semesterExams(rows) {
   const seen = new Map(); // exam_name -> year-month
   for (const r of rows) {
     for (const a of r.attempts || [r]) {
-      const name = a.examSession?.exam_name;
+      const name = examLabel(a);
       if (name && !seen.has(name)) seen.set(name, attemptYearMonth(a));
     }
   }
@@ -603,7 +613,6 @@ export function ResultRecord({ student, onReset, edit }) {
   const activeEntry = isAll ? null : semesters.find(([s]) => s === activeSem);
   const activeMarks = activeEntry ? activeEntry[1] : [];
   const activeSgpa = activeEntry ? sgpaFor(activeEntry[0]) : null;
-  const examName = activeMarks[0]?.examSession?.exam_name;
 
   function focusTab(index) {
     tablistRef.current?.querySelectorAll('[role="tab"]')[index]?.focus();
@@ -670,20 +679,6 @@ export function ResultRecord({ student, onReset, edit }) {
           />
         </dl>
 
-        {student.cgpa != null && (
-          <div className="mt-4 flex items-end justify-between gap-4 border-t-2 border-accent pt-2.5">
-            <div>
-              <Eyebrow>Cumulative</Eyebrow>
-              <p className="mt-0.5 font-display text-[15px] text-ink">
-                Grade Point Average
-              </p>
-            </div>
-            <p className="font-mono text-[1.75rem] leading-none text-accent">
-              {fmtGpa(student.cgpa)}
-            </p>
-          </div>
-        )}
-
         <div className="no-print mt-4 flex items-center gap-5">
           <button
             type="button"
@@ -706,6 +701,17 @@ export function ResultRecord({ student, onReset, edit }) {
 
       {/* ── Results (tabbed by semester) ─────────────────── */}
       <div>
+        {student.cgpa != null && (
+          <div className="mb-3 flex justify-end border-b-2 border-accent pb-2.5">
+            <div className="text-right">
+              <Eyebrow>CGPA</Eyebrow>
+              <p className="mt-0.5 font-mono text-[1.9rem] leading-none text-accent">
+                {fmtGpa(student.cgpa)}
+              </p>
+            </div>
+          </div>
+        )}
+
         {semesters.length === 0 ? (
           <p className="font-sans text-sm text-ink-3">
             No results are on record for this candidate yet.
@@ -780,7 +786,6 @@ export function ResultRecord({ student, onReset, edit }) {
                       sem={sem}
                       rows={marks}
                       sgpa={sgpaFor(sem)}
-                      examName={marks[0]?.examSession?.exam_name}
                     />
                   ))}
                 </div>
@@ -798,11 +803,6 @@ export function ResultRecord({ student, onReset, edit }) {
                     <h3 className="mt-0.5 font-display text-xl leading-none text-ink">
                       Semester {semLabel(activeEntry[0])}
                     </h3>
-                    {examName && (
-                      <p className="mt-1 font-sans text-[12px] text-ink-3">
-                        {examName}
-                      </p>
-                    )}
                   </div>
                   <div className="shrink-0 text-right">
                     <Eyebrow>SGPA</Eyebrow>
@@ -942,7 +942,7 @@ function OverviewTable({ semesters, sgpaFor, onPick }) {
 
 /* A full statement of marks for one semester, laid out for print (natural rows,
    no auto-fit). Used to print every semester when the "All" tab is active. */
-function SemesterPrintBlock({ sem, rows, sgpa, examName }) {
+function SemesterPrintBlock({ sem, rows, sgpa }) {
   return (
     <section className="mt-6 break-inside-avoid first:mt-0">
       <div className="flex items-end justify-between gap-4 border-b-2 border-ink/85 pb-1.5">
@@ -951,9 +951,6 @@ function SemesterPrintBlock({ sem, rows, sgpa, examName }) {
           <h3 className="mt-0.5 font-display text-xl leading-none text-ink">
             Semester {semLabel(sem)}
           </h3>
-          {examName && (
-            <p className="mt-1 font-sans text-[12px] text-ink-3">{examName}</p>
-          )}
         </div>
         <div className="shrink-0 text-right">
           <Eyebrow>SGPA</Eyebrow>
@@ -970,14 +967,15 @@ function SemesterPrintBlock({ sem, rows, sgpa, examName }) {
       <table className="mt-2 w-full border-collapse">
         <thead>
           <tr className="text-ink-3">
-            <Th className="text-left">Code</Th>
-            <Th className="text-left">Paper</Th>
-            <Th className="text-right">Cr</Th>
-            <Th className="text-right">Int</Th>
-            <Th className="text-right">Ext</Th>
-            <Th className="text-right">Total</Th>
-            <Th className="text-right">Grade</Th>
-            <Th className="text-right">Point</Th>
+            <Th>Code</Th>
+            <Th>Paper</Th>
+            <Th>Examination</Th>
+            <Th>Cr</Th>
+            <Th>Int</Th>
+            <Th>Ext</Th>
+            <Th>Total</Th>
+            <Th>Grade</Th>
+            <Th>Point</Th>
           </tr>
         </thead>
         <tbody>
@@ -1006,41 +1004,44 @@ function deriveGrade(total) {
   return "F";
 }
 
-/* the 7 ledger cells for one paper — shared by the read-only and editable rows */
+/* The ledger cells for one paper — shared by the read-only and editable rows. */
 function MarkCells({ r }) {
   const tone = gradeTone(r.grade);
   return (
     <>
-      <Td className="text-left font-mono text-ink">
+      <Td className="text-center font-mono text-ink">
         {r.paper?.code || "—"}
         {r.attempts?.length > 1 && (
-          <sup
-            className="ml-0.5 font-sans text-[9px] font-semibold text-accent"
-            title={`${r.attempts.length} attempts`}
+          <span
+            className="ml-1.5 inline-flex items-center font-sans text-[10px] font-semibold text-accent"
+            title={`${r.attempts.length} attempts — click this row to view history`}
           >
-            ×{r.attempts.length}
-          </sup>
+            ↻ {r.attempts.length}
+          </span>
         )}
       </Td>
-      <Td className="text-left font-sans text-ink-2">
+      <Td className="text-center font-sans text-ink-2">
         {r.paper?.name && r.paper.name !== "-" ? r.paper.name : "—"}
       </Td>
-      <Td className="text-right font-mono tabular-nums text-ink-2">
+      <Td className="text-center font-sans text-ink-2">
+        {examLabel(r)}
+      </Td>
+      <Td className="text-center font-mono tabular-nums text-ink-2">
         {fmtMark(r.paper?.credits)}
       </Td>
-      <Td className="text-right font-mono tabular-nums text-ink-2">
+      <Td className="text-center font-mono tabular-nums text-ink-2">
         {fmtMark(r.internal_marks)}
       </Td>
-      <Td className="text-right font-mono tabular-nums text-ink-2">
+      <Td className="text-center font-mono tabular-nums text-ink-2">
         {fmtMark(r.external_marks)}
       </Td>
-      <Td className="text-right font-mono tabular-nums font-medium text-ink">
+      <Td className="text-center font-mono tabular-nums font-medium text-ink">
         {fmtMark(r.total_marks)}
       </Td>
-      <Td className={`text-right font-mono font-medium ${GRADE_CLASS[tone]}`}>
-        {r.grade || "—"}
+      <Td className={`text-center font-mono font-medium ${GRADE_CLASS[tone]}`}>
+        <span className="inline-block w-[2ch] text-left">{r.grade || "—"}</span>
       </Td>
-      <Td className="text-right font-mono tabular-nums font-medium text-ink">
+      <Td className="text-center font-mono tabular-nums font-medium text-ink">
         {gradePoint(r.grade) ?? "—"}
       </Td>
     </>
@@ -1053,17 +1054,18 @@ function MarkCells({ r }) {
 function Marksheet({ rows, onRowClick, rowClickable }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[34rem] border-collapse">
+      <table className="w-full min-w-[44rem] border-collapse">
         <thead className="bg-paper">
           <tr className="text-ink-3">
-            <Th className="text-left">Code</Th>
-            <Th className="text-left">Paper</Th>
-            <Th className="text-right">Cr</Th>
-            <Th className="text-right">Int</Th>
-            <Th className="text-right">Ext</Th>
-            <Th className="text-right">Total</Th>
-            <Th className="text-right">Grade</Th>
-            <Th className="text-right">Point</Th>
+            <Th>Code</Th>
+            <Th>Paper</Th>
+            <Th>Examination</Th>
+            <Th>Cr</Th>
+            <Th>Int</Th>
+            <Th>Ext</Th>
+            <Th>Total</Th>
+            <Th>Grade</Th>
+            <Th>Point</Th>
           </tr>
         </thead>
         <tbody>
@@ -1090,7 +1092,7 @@ function Marksheet({ rows, onRowClick, rowClickable }) {
 function Th({ children, className = "" }) {
   return (
     <th
-      className={`bg-paper py-2 font-sans text-[10px] font-semibold uppercase tracking-[0.14em] shadow-[inset_0_-1px_0_#cfcbbe] ${className}`}
+      className={`border-r border-rule-2 bg-paper px-2 py-2 font-sans text-[10px] font-semibold uppercase tracking-[0.14em] shadow-[inset_0_-1px_0_#cfcbbe] ${className}`}
     >
       {children}
     </th>
@@ -1098,5 +1100,5 @@ function Th({ children, className = "" }) {
 }
 
 function Td({ children, className = "" }) {
-  return <td className={`py-1.5 text-[13px] ${className}`}>{children}</td>;
+  return <td className={`border-r border-rule-2 px-2 py-1.5 text-[13px] ${className}`}>{children}</td>;
 }
