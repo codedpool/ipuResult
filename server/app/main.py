@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import FRONTEND_ORIGIN
 from app import auth
 from app.routes import (admin_edit, batch_info, chat, excel, ingest, results,
-                        simulator, stats)
+                        admin_sections, simulator, stats)
 
 app = FastAPI(title="IPU Result API")
 
@@ -33,6 +33,7 @@ app.include_router(results.router)
 app.include_router(batch_info.router)
 app.include_router(excel.router)
 app.include_router(admin_edit.router)
+app.include_router(admin_sections.router)
 app.include_router(ingest.router)
 app.include_router(stats.router)
 app.include_router(simulator.router)

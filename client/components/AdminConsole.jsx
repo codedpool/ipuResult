@@ -5,6 +5,7 @@ import AdminEdit from "./AdminEdit";
 import AdminChat from "./AdminChat";
 import AdminBranches from "./AdminBranches";
 import AdminUsers from "./AdminUsers";
+import AdminSections from "./AdminSections";
 
 function Eyebrow({ children, className = "" }) {
   return (
@@ -57,6 +58,7 @@ export default function AdminConsole() {
   if (view === "chat") return <AdminChat onBack={() => setView("home")} />;
   if (view === "branches") return <AdminBranches onBack={() => setView("home")} />;
   if (view === "admins") return <AdminUsers onBack={() => setView("home")} />;
+  if (view === "sections") return <AdminSections onBack={() => setView("home")} />;
 
   return (
     <main className="min-h-dvh bg-paper text-ink">
@@ -94,6 +96,12 @@ export default function AdminConsole() {
             title="Edit a record"
             desc="Look up a student by enrollment number and correct any wrongly parsed detail. Marks edits recompute SGPA and CGPA automatically."
             onClick={() => setView("edit")}
+          />
+          <ConsoleCard
+            label="Manage"
+            title="Sections"
+            desc="Create sections and assign students by enrollment number for section-wise statistics."
+            onClick={() => setView("sections")}
           />
           {role === "super_admin" && (
             <>
