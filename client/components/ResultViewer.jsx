@@ -974,8 +974,8 @@ function SemesterPrintBlock({ sem, rows, sgpa }) {
             <Th>Int</Th>
             <Th>Ext</Th>
             <Th>Total</Th>
-            <Th>Grade</Th>
-            <Th>Point</Th>
+            <Th className="text-left">Grade</Th>
+            <Th className="text-left">Point</Th>
           </tr>
         </thead>
         <tbody>
@@ -1038,10 +1038,10 @@ function MarkCells({ r }) {
       <Td className="text-center font-mono tabular-nums font-medium text-ink">
         {fmtMark(r.total_marks)}
       </Td>
-      <Td className={`text-center font-mono font-medium ${GRADE_CLASS[tone]}`}>
-        <span className="inline-block w-[2ch] text-left">{r.grade || "—"}</span>
+      <Td className={`text-left font-mono font-medium ${GRADE_CLASS[tone]}`}>
+        {r.grade || "—"}
       </Td>
-      <Td className="text-center font-mono tabular-nums font-medium text-ink">
+      <Td className="text-left font-mono tabular-nums font-medium text-ink">
         {gradePoint(r.grade) ?? "—"}
       </Td>
     </>
@@ -1064,8 +1064,8 @@ function Marksheet({ rows, onRowClick, rowClickable }) {
             <Th>Int</Th>
             <Th>Ext</Th>
             <Th>Total</Th>
-            <Th>Grade</Th>
-            <Th>Point</Th>
+            <Th className="text-left">Grade</Th>
+            <Th className="text-left">Point</Th>
           </tr>
         </thead>
         <tbody>
