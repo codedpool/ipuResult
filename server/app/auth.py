@@ -12,7 +12,9 @@ this module's require_admin dependency gates the API routes.
 import base64
 import hashlib
 import hmac
+import os
 import time
+from dataclasses import dataclass
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -26,8 +28,20 @@ from app.config import (
     SESSION_COOKIE,
     SESSION_TTL_SECONDS,
 )
+from app.db import SessionLocal
+from app.models import AdminUser
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+SUPER_ADMIN = "super_admin"
+COLLEGE_ADMIN = "college_admin"
+
+
+@dataclass(frozen=True)
+class AdminPrincipal:
+    username: str
+    role: str
+    college_id: Optional[int] = None
 
 
 def _b64url(data: bytes) -> str:
@@ -70,11 +84,33 @@ def verify_token(token: Optional[str]) -> Optional[str]:
     return raw.decode() if raw is not None else None
 
 
-def require_admin(request: Request) -> str:
+def _principal(username: str) -> Optional[AdminPrincipal]:
+    # The deployment's environment credential is the bootstrap super admin.
+    if username == ADMIN_USERNAME:
+        return AdminPrincipal(username=username, role=SUPER_ADMIN)
+    db = SessionLocal()
+    try:
+        user = db.query(AdminUser).filter(AdminUser.username == username).first()
+        if user is None:
+            return None
+        return AdminPrincipal(user.username, user.role, user.collegeId)
+    finally:
+        db.close()
+
+
+def require_admin(request: Request) -> AdminPrincipal:
     username = verify_token(request.cookies.get(SESSION_COOKIE))
-    if username is None:
+    principal = _principal(username) if username else None
+    if principal is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return username
+    return principal
+
+
+def require_super_admin(request: Request) -> AdminPrincipal:
+    principal = require_admin(request)
+    if principal.role != SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Super admin access is required")
+    return principal
 
 
 class LoginBody(BaseModel):
@@ -91,19 +127,28 @@ def login(body: LoginBody, response: Response):
         )
     user_ok = hmac.compare_digest(body.username, ADMIN_USERNAME)
     pass_ok = hmac.compare_digest(body.password, ADMIN_PASSWORD)
-    if not (user_ok and pass_ok):
+    principal = AdminPrincipal(body.username, SUPER_ADMIN) if user_ok and pass_ok else None
+    if principal is None:
+        db = SessionLocal()
+        try:
+            user = db.query(AdminUser).filter(AdminUser.username == body.username).first()
+            if user and hmac.compare_digest(user.passwordHash, _password_hash(body.password)):
+                principal = AdminPrincipal(user.username, user.role, user.collegeId)
+        finally:
+            db.close()
+    if principal is None:
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
     response.set_cookie(
         key=SESSION_COOKIE,
-        value=make_token(body.username),
+        value=make_token(principal.username),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
         samesite="lax",
         secure=COOKIE_SECURE,
         path="/",
     )
-    return {"ok": True, "username": body.username}
+    return {"ok": True, "username": principal.username, "role": principal.role}
 
 
 @router.post("/logout")
@@ -115,6 +160,23 @@ def logout(response: Response):
 @router.get("/me")
 def me(request: Request):
     username = verify_token(request.cookies.get(SESSION_COOKIE))
-    if username is None:
+    principal = _principal(username) if username else None
+    if principal is None:
         return {"authenticated": False}
-    return {"authenticated": True, "username": username}
+    return {
+        "authenticated": True,
+        "username": principal.username,
+        "role": principal.role,
+        "collegeId": principal.college_id,
+    }
+
+
+def _password_hash(password: str) -> str:
+    """Deterministic server-side hash for DB-managed administrator passwords.
+
+    AUTH_SECRET acts as the deployment-specific pepper. Environment credentials
+    remain supported for bootstrap and are never stored in the database.
+    """
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode(), AUTH_SECRET.encode(), 310_000
+    ).hex()

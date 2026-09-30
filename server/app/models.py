@@ -35,6 +35,25 @@ class College(Base):
 
     students: Mapped[List["Student"]] = relationship(back_populates="college")
     sections: Mapped[List["Section"]] = relationship(back_populates="college")
+    administrators: Mapped[List["AdminUser"]] = relationship(back_populates="college")
+
+
+class AdminUser(Base):
+    __tablename__ = "AdminUser"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String, unique=True)
+    passwordHash: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    collegeId: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("College.id"), nullable=True
+    )
+    createdAt: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    college: Mapped[Optional["College"]] = relationship(back_populates="administrators")
 
 
 class Programme(Base):

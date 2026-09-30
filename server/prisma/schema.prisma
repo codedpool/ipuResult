@@ -13,6 +13,23 @@ model College {
   name     String
   students Student[]
   sections Section[]
+  administrators AdminUser[]
+}
+
+// Administrative accounts are intentionally separate from student records.
+// The environment administrator is bootstrapped as super_admin; additional
+// college administrators are created and scoped through the admin API.
+model AdminUser {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique
+  passwordHash String
+  role         String
+  college      College? @relation(fields: [collegeId], references: [id])
+  collegeId    Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([role])
 }
 
 model Programme {
