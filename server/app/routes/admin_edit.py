@@ -16,6 +16,7 @@ from app.serializers import load_student, student_json
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 STUDENT_FIELDS = {"name", "roll_number", "sid", "scheme_id"}
+STUDENT_STATUS_VALUES = {"regular", "not_promoted"}
 
 
 def to_int_or_none(v) -> Optional[int]:
@@ -43,7 +44,7 @@ def edit(body: EditBody, db: Session = Depends(get_db),
          _admin: str = Depends(require_admin)):
     # ── edit a student identity field ──────────────────────────────
     if body.op == "student":
-        if body.field not in STUDENT_FIELDS:
+        if body.field not in STUDENT_FIELDS | {"current_status"}:
             return JSONResponse(
                 {"ok": False, "error": f'Field "{body.field}" is not editable'},
                 status_code=400,
@@ -60,9 +61,25 @@ def edit(body: EditBody, db: Session = Depends(get_db),
         if existing is None:
             return JSONResponse(
                 {"ok": False, "error": "Student not found"}, status_code=404
-            )
+        )
         try:
-            setattr(existing, body.field, v)
+            if body.field == "current_status":
+                if existing.masterStudent is None:
+                    return JSONResponse(
+                        {"ok": False, "error": "Student has no master identity record"},
+                        status_code=409,
+                    )
+                status = str(v or "").strip().lower().replace(" ", "_")
+                if status in {"regular_student", "regular"}:
+                    status = "regular"
+                if status not in STUDENT_STATUS_VALUES:
+                    return JSONResponse(
+                        {"ok": False, "error": "Status must be regular or not promoted"},
+                        status_code=400,
+                    )
+                existing.masterStudent.current_status = status
+            else:
+                setattr(existing, body.field, v)
             db.commit()
         except IntegrityError:
             db.rollback()

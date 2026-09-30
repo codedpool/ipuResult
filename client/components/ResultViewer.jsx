@@ -201,13 +201,26 @@ function EditDialog({ dialog, onClose, onStudent, onResult }) {
               <Fld label="Grade" value={grade} onChange={setGrade} upper />
             </div>
           ) : (
-            <input
-              autoFocus
-              value={val}
-              onChange={(e) => setVal(e.target.value)}
-              autoComplete="off"
-              className={`${EDIT_INPUT} ${dialog.mono ? "" : "font-sans"}`}
-            />
+            dialog.currentStatus ? (
+              <select
+                autoFocus
+                value={val || ""}
+                onChange={(e) => setVal(e.target.value)}
+                className={`${EDIT_INPUT} font-sans`}
+              >
+                <option value="" disabled>Select current status</option>
+                <option value="regular">Regular student</option>
+                <option value="not_promoted">Not promoted</option>
+              </select>
+            ) : (
+              <input
+                autoFocus
+                value={val}
+                onChange={(e) => setVal(e.target.value)}
+                autoComplete="off"
+                className={`${EDIT_INPUT} ${dialog.mono ? "" : "font-sans"}`}
+              />
+            )
           )}
         </div>
 
@@ -666,6 +679,27 @@ export function ResultRecord({ student, onReset, edit }) {
           <Particular label="Programme" value={student.programme?.name} />
           <Particular label="College" value={student.college?.name} />
           <Particular label="Batch" value={student.batch?.year} mono />
+          <Particular
+            label="Current status"
+            value={
+              student.current_status === "regular"
+                ? "Regular student"
+                : student.current_status === "not_promoted"
+                  ? "Not promoted"
+                  : undefined
+            }
+            onEdit={
+              edit
+                ? () => setDialog({
+                    kind: "student",
+                    field: "current_status",
+                    label: "Current status",
+                    value: student.current_status || "",
+                    currentStatus: true,
+                  })
+                : undefined
+            }
+          />
           <Particular
             label="Student ID"
             value={student.sid}
