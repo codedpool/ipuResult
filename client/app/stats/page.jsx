@@ -84,6 +84,8 @@ function PerformerTable({ title, rows }) {
 export default function StatsPage() {
   const [batches, setBatches] = useState([]);
   const [batch, setBatch] = useState("");
+  const [sections, setSections] = useState([]);
+  const [sectionId, setSectionId] = useState("");
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -97,10 +99,26 @@ export default function StatsPage() {
   }, []);
 
   useEffect(() => {
+    setSections([]);
+    setSectionId("");
+    setStats(null);
+    if (!batch) return;
+    fetch(`/api/stats/sections?batch=${encodeURIComponent(batch)}`)
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Failed to load sections");
+        setSections(data.sections || []);
+      })
+      .catch(() => setSections([]));
+  }, [batch]);
+
+  useEffect(() => {
     if (!batch) return;
     setLoading(true);
     setError(null);
-    fetch(`/api/stats?batch=${encodeURIComponent(batch)}`)
+    const params = new URLSearchParams({ batch });
+    if (sectionId) params.set("section_id", sectionId);
+    fetch(`/api/stats?${params.toString()}`)
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).error || "Failed to load statistics");
         return r.json();
@@ -108,7 +126,7 @@ export default function StatsPage() {
       .then(setStats)
       .catch((e) => { setStats(null); setError(e.message); })
       .finally(() => setLoading(false));
-  }, [batch]);
+  }, [batch, sectionId]);
 
   const maxSgpa = 10;
   const maxGrade = stats ? Math.max(...stats.grade_distribution.map((g) => g.count), 1) : 1;
@@ -121,9 +139,11 @@ export default function StatsPage() {
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
           <div>
             <Eyebrow>Analytics</Eyebrow>
-            <h2 className="mt-1 font-display text-2xl text-ink">Batch Statistics</h2>
+            <h2 className="mt-1 font-display text-2xl text-ink">
+              {stats?.section ? `Section ${stats.section.name} Statistics` : "Batch Statistics"}
+            </h2>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <Link href="/" className="font-sans text-[11px] font-medium uppercase tracking-[0.16em] text-ink-3 underline-offset-4 hover:text-ink hover:underline">
               ← Result lookup
             </Link>
@@ -131,7 +151,11 @@ export default function StatsPage() {
               <Select
                 id="batch"
                 value={batch}
-                onChange={setBatch}
+                onChange={(value) => {
+                  setBatch(value);
+                  setSectionId("");
+                  setStats(null);
+                }}
                 placeholder="Select a batch"
                 options={batches.map((b) => ({
                   value: b.year,
@@ -139,14 +163,28 @@ export default function StatsPage() {
                 }))}
               />
             </div>
+            {batch && sections.length > 0 && (
+              <div className="w-44">
+                <Select
+                  id="section"
+                  value={sectionId}
+                  onChange={setSectionId}
+                  placeholder="All sections"
+                  options={sections.map((section) => ({
+                    value: String(section.id),
+                    label: `${section.name} · ${section.students.toLocaleString()} students`,
+                  }))}
+                />
+              </div>
+            )}
           </div>
         </div>
 
         {!batch && (
           <div className="mt-10 flex items-center justify-center rounded-[2px] border border-dashed border-rule-2 px-6 py-20">
             <p className="max-w-sm text-center font-sans text-sm leading-relaxed text-ink-3">
-              Select a batch to see its academic statistics — average SGPA and CGPA,
-              pass percentage, grade distribution and performance spread.
+              Select a batch to see its academic statistics. Choose a section too
+              to view section-wise averages, pass rates and grade distributions.
             </p>
           </div>
         )}
