@@ -19,6 +19,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.config import (
     ADMIN_PASSWORD,
@@ -28,8 +30,8 @@ from app.config import (
     SESSION_COOKIE,
     SESSION_TTL_SECONDS,
 )
-from app.db import SessionLocal
-from app.models import AdminUser
+from app.db import SessionLocal, get_db
+from app.models import AdminUser, College
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -116,6 +118,80 @@ def require_super_admin(request: Request) -> AdminPrincipal:
 class LoginBody(BaseModel):
     username: str
     password: str
+
+
+class CollegeAdminBody(BaseModel):
+    username: str
+    password: str
+    college_id: int
+
+
+@router.get("/admin-management-options")
+def admin_management_options(
+    db: Session = Depends(get_db),
+    _super_admin: AdminPrincipal = Depends(require_super_admin),
+):
+    colleges = db.query(College).order_by(College.name).all()
+    admins = (
+        db.query(AdminUser, College.name)
+        .outerjoin(College, AdminUser.collegeId == College.id)
+        .order_by(AdminUser.username)
+        .all()
+    )
+    return {
+        "colleges": [{"id": c.id, "name": c.name, "code": c.code} for c in colleges],
+        "admins": [{
+            "username": user.username,
+            "role": user.role,
+            "college_id": user.collegeId,
+            "college_name": college_name,
+        } for user, college_name in admins],
+    }
+
+
+@router.post("/college-admins")
+def create_college_admin(
+    body: CollegeAdminBody,
+    db: Session = Depends(get_db),
+    _super_admin: AdminPrincipal = Depends(require_super_admin),
+):
+    username = body.username.strip()
+    password = body.password
+    if len(username) < 3 or any(ch.isspace() for ch in username):
+        raise HTTPException(status_code=400, detail="Username must be at least 3 characters without spaces")
+    if len(password) < 12:
+        raise HTTPException(status_code=400, detail="Password must be at least 12 characters")
+    if not AUTH_SECRET:
+        raise HTTPException(status_code=500, detail="Admin authentication is not configured")
+    if username == ADMIN_USERNAME or db.query(AdminUser.id).filter(
+        AdminUser.username == username
+    ).first():
+        raise HTTPException(status_code=409, detail="That username is already in use")
+    college = db.query(College).filter(College.id == body.college_id).first()
+    if college is None:
+        raise HTTPException(status_code=404, detail="College not found")
+    user = AdminUser(
+        username=username,
+        passwordHash=_password_hash(password),
+        role=COLLEGE_ADMIN,
+        collegeId=college.id,
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        # Keep database detail out of the response; the username may have raced.
+        raise HTTPException(status_code=409, detail="Could not create this admin account") from exc
+    return {
+        "ok": True,
+        "admin": {
+            "username": user.username,
+            "role": user.role,
+            "college_id": college.id,
+            "college_name": college.name,
+        },
+    }
 
 
 @router.post("/login")

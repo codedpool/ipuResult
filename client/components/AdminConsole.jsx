@@ -1,9 +1,10 @@
 'use client';
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import AdminUpload from "./AdminUpload";
 import AdminEdit from "./AdminEdit";
 import AdminChat from "./AdminChat";
 import AdminBranches from "./AdminBranches";
+import AdminUsers from "./AdminUsers";
 
 function Eyebrow({ children, className = "" }) {
   return (
@@ -34,6 +35,14 @@ function ConsoleCard({ label, title, desc, onClick }) {
 
 export default function AdminConsole() {
   const [view, setView] = useState("home");
+  const [role, setRole] = useState(null);
+
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((res) => res.json())
+      .then((data) => setRole(data.role || null))
+      .catch(() => setRole(null));
+  }, []);
 
   async function handleSignOut() {
     try {
@@ -47,6 +56,7 @@ export default function AdminConsole() {
   if (view === "edit") return <AdminEdit onBack={() => setView("home")} />;
   if (view === "chat") return <AdminChat onBack={() => setView("home")} />;
   if (view === "branches") return <AdminBranches onBack={() => setView("home")} />;
+  if (view === "admins") return <AdminUsers onBack={() => setView("home")} />;
 
   return (
     <main className="min-h-dvh bg-paper text-ink">
@@ -91,6 +101,14 @@ export default function AdminConsole() {
             desc="Add a branch under a programme and review the branches available to result uploads."
             onClick={() => setView("branches")}
           />
+          {role === "super_admin" && (
+            <ConsoleCard
+              label="Access"
+              title="College admins"
+              desc="Create and review administrator accounts linked to a college."
+              onClick={() => setView("admins")}
+            />
+          )}
           <ConsoleCard
             label="Ask"
             title="SQL Academic Assistant"
