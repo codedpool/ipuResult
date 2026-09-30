@@ -731,7 +731,15 @@ export function ResultRecord({ student, onReset, edit }) {
           />
         </dl>
 
-        <div className="no-print mt-4 flex items-center gap-5">
+        <div className="no-print mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+          {!isAll && (
+            <a
+              href={`/api/result/${encodeURIComponent(student.roll_number)}/marksheet/${encodeURIComponent(activeEntry[0])}`}
+              className="font-sans text-[11px] font-medium uppercase tracking-[0.16em] text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Download semester PDF
+            </a>
+          )}
           <button
             type="button"
             onClick={() => window.print()}

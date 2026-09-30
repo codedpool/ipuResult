@@ -44,7 +44,9 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
   latest reappear attempts are used for the main result, with attempt history available
 - Internal / external / total marks, grade and credits per paper
 - SGPA per semester and a running CGPA (shown as “CGPA”)
-- Full record/semester print view for marksheet-style output
+- Full record/semester print view and downloadable semester grade-sheet PDF
+  with student, institution, exam, marks, credit, grade-point and cumulative GPA
+  details. Downloaded PDFs are clearly marked as unofficial student copies.
 
 **Analytics** — `client/app/stats/page.jsx` and `client/app/simulator/page.jsx`
 
@@ -194,6 +196,7 @@ it via a rewrite in `next.config.mjs`, so browser requests stay same-origin.
 | Route | Method | Auth | Purpose |
 | --- | --- | --- | --- |
 | `/api/result/{rollno}` | GET | public | Full record for one enrollment number — papers, exam sessions, SGPA history |
+| `/api/result/{rollno}/marksheet/{semester}` | GET | public | Download a print-ready, unofficial semester grade-sheet PDF |
 | `/api/batch-info` | GET | public | Batch years, semesters, colleges, branches and sections for statistics filters |
 | `/api/auth/login` | POST | public | `{username, password}` → sets the session cookie |
 | `/api/auth/logout` | POST | public | Clears the session cookie |
@@ -269,8 +272,6 @@ SQLAlchemy 2 · TiDB/MySQL · Prisma (migrations) · PyMuPDF · pandas · openpy
 - Create sections and assign students before section-wise analytics can show
   meaningful cohort statistics. Existing section assignments are currently empty.
 - Create college admin accounts through the Super Admin console where needed.
-- Define and implement a dedicated official marksheet PDF workflow if a generated,
-  downloadable PDF is required. The current marksheet option uses browser printing.
 - Add “Extra Time” classification for passout students who reappear. This is
   intentionally deferred for now.
 - Exercise PDF upload, review and publish with representative source PDFs against
