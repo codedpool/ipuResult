@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_admin
 from app.db import get_db
 from app.grading import recompute_for_student
-from app.models import ExamSession, Paper, SchemePaper, Student, StudentResult
+from app.models import Branch, ExamSession, Paper, Programme, SchemePaper, Student, StudentResult
 from app.routes.batch_info import norm_sem
 from app.serializers import load_student, student_json
 
@@ -51,6 +51,52 @@ class AddResultBody(BaseModel):
     external_marks: Optional[int] = None
     total_marks: Optional[int] = None
     grade: str
+
+
+class AddBranchBody(BaseModel):
+    programme_id: int
+    name: str
+
+
+@router.get("/branch-options")
+def branch_options(db: Session = Depends(get_db),
+                   _admin: str = Depends(require_admin)):
+    programmes = db.query(Programme).order_by(Programme.name).all()
+    branches = db.query(Branch).join(Programme).order_by(Programme.name, Branch.name).all()
+    return {
+        "programmes": [{"id": p.id, "code": p.code, "name": p.name} for p in programmes],
+        "branches": [{
+            "id": b.id, "name": b.name,
+            "programme": {"id": b.programme.id, "code": b.programme.code, "name": b.programme.name},
+        } for b in branches],
+    }
+
+
+@router.post("/branches")
+def add_branch(body: AddBranchBody, db: Session = Depends(get_db),
+               _admin: str = Depends(require_admin)):
+    programme = db.query(Programme).filter(Programme.id == body.programme_id).first()
+    if programme is None:
+        return JSONResponse({"ok": False, "error": "Programme not found"}, status_code=404)
+    name = body.name.strip()
+    if not name:
+        return JSONResponse({"ok": False, "error": "Branch name is required"}, status_code=400)
+    existing = db.query(Branch).filter(
+        Branch.programmeId == programme.id, Branch.name == name
+    ).first()
+    if existing is not None:
+        return JSONResponse({"ok": False, "error": "This branch already exists for the programme"}, status_code=409)
+    branch = Branch(name=name, programmeId=programme.id)
+    db.add(branch)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return JSONResponse({"ok": False, "error": "This branch already exists for the programme"}, status_code=409)
+    return {"ok": True, "branch": {
+        "id": branch.id, "name": branch.name,
+        "programme": {"id": programme.id, "code": programme.code, "name": programme.name},
+    }}
 
 
 @router.get("/result-options/{roll_number}")

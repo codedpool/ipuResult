@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import AdminUpload from "./AdminUpload";
 import AdminEdit from "./AdminEdit";
 import AdminChat from "./AdminChat";
+import AdminBranches from "./AdminBranches";
 
 function Eyebrow({ children, className = "" }) {
   return (
@@ -45,6 +46,7 @@ export default function AdminConsole() {
   if (view === "upload") return <AdminUpload onBack={() => setView("home")} />;
   if (view === "edit") return <AdminEdit onBack={() => setView("home")} />;
   if (view === "chat") return <AdminChat onBack={() => setView("home")} />;
+  if (view === "branches") return <AdminBranches onBack={() => setView("home")} />;
 
   return (
     <main className="min-h-dvh bg-paper text-ink">
@@ -82,6 +84,12 @@ export default function AdminConsole() {
             title="Edit a record"
             desc="Look up a student by enrollment number and correct any wrongly parsed detail. Marks edits recompute SGPA and CGPA automatically."
             onClick={() => setView("edit")}
+          />
+          <ConsoleCard
+            label="Manage"
+            title="Branches"
+            desc="Add a branch under a programme and review the branches available to result uploads."
+            onClick={() => setView("branches")}
           />
           <ConsoleCard
             label="Ask"
