@@ -9,6 +9,10 @@ export default function AdminEdit({ onBack }) {
   const [notfound, setNotfound] = useState(false);
   const [error, setError] = useState(false);
   const [flash, setFlash] = useState(null);
+  const [previousRoll, setPreviousRoll] = useState("");
+  const [mapConfirm, setMapConfirm] = useState("");
+  const [mapError, setMapError] = useState(null);
+  const [mapping, setMapping] = useState(false);
 
   async function handleSearch(e) {
     e.preventDefault();
@@ -67,6 +71,27 @@ export default function AdminEdit({ onBack }) {
         "Marks updated · SGPA and CGPA recomputed."
       ),
   };
+
+  async function handleMapRoll(e) {
+    e.preventDefault();
+    if (mapConfirm.trim().toLowerCase() !== "confirm") return;
+    setMapping(true);
+    setMapError(null);
+    const result = await postEdit(
+      {
+        op: "map_roll",
+        old_roll_number: previousRoll,
+        new_roll_number: student.roll_number,
+      },
+      `Mapped ${previousRoll} to ${student.roll_number}.`
+    );
+    if (result.error) setMapError(result.error);
+    else {
+      setPreviousRoll("");
+      setMapConfirm("");
+    }
+    setMapping(false);
+  }
 
   return (
     <main className="bg-paper text-ink lg:h-dvh lg:overflow-hidden">
@@ -129,7 +154,51 @@ export default function AdminEdit({ onBack }) {
           </p>
         )}
 
-        {student && <ResultRecord student={student} edit={edit} />}
+        {student && (
+          <>
+            <ResultRecord student={student} edit={edit} />
+            <form
+              onSubmit={handleMapRoll}
+              className="no-print mt-6 max-w-xl border-t border-rule-2 pt-4"
+            >
+              <Eyebrow>Upgrade student mapping</Eyebrow>
+              <p className="mt-1 font-sans text-[12px] text-ink-3">
+                Link a previous enrollment number to this student&apos;s master identity.
+                Both records must already exist.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end">
+                <label className="block">
+                  <Eyebrow>Previous enrollment</Eyebrow>
+                  <input
+                    value={previousRoll}
+                    onChange={(e) => setPreviousRoll(e.target.value)}
+                    required
+                    autoComplete="off"
+                    className="mt-1 w-full border-0 border-b border-rule-2 bg-transparent py-2 font-mono text-sm text-ink outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="block">
+                  <Eyebrow>Type confirm</Eyebrow>
+                  <input
+                    value={mapConfirm}
+                    onChange={(e) => setMapConfirm(e.target.value)}
+                    required
+                    autoComplete="off"
+                    className="mt-1 w-full border-0 border-b border-rule-2 bg-transparent py-2 font-sans text-sm text-ink outline-none focus:border-accent"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={mapping || mapConfirm.trim().toLowerCase() !== "confirm"}
+                  className="rounded-[2px] bg-accent px-4 py-2.5 font-sans text-[10px] font-medium uppercase tracking-[0.16em] text-paper disabled:opacity-50"
+                >
+                  {mapping ? "Mapping" : "Map roll"}
+                </button>
+              </div>
+              {mapError && <p className="mt-2 font-sans text-[12px] text-fail">{mapError}</p>}
+            </form>
+          </>
+        )}
       </div>
     </main>
   );

@@ -30,6 +30,8 @@ def to_int_or_none(v) -> Optional[int]:
 
 class EditBody(BaseModel):
     op: str
+    old_roll_number: Optional[str] = None
+    new_roll_number: Optional[str] = None
     # op == "student"
     roll_number: Optional[str] = None
     field: Optional[str] = None
@@ -42,6 +44,31 @@ class EditBody(BaseModel):
 @router.post("/edit")
 def edit(body: EditBody, db: Session = Depends(get_db),
          _admin: str = Depends(require_admin)):
+    if body.op == "map_roll":
+        old_roll = (body.old_roll_number or "").strip()
+        new_roll = (body.new_roll_number or "").strip()
+        if not old_roll or not new_roll or old_roll == new_roll:
+            return JSONResponse(
+                {"ok": False, "error": "Enter two different enrollment numbers"},
+                status_code=400,
+            )
+        old_student = db.query(Student).filter(Student.roll_number == old_roll).first()
+        new_student = db.query(Student).filter(Student.roll_number == new_roll).first()
+        if old_student is None or new_student is None:
+            return JSONResponse(
+                {"ok": False, "error": "Both enrollment numbers must have a student record"},
+                status_code=404,
+            )
+        if old_student.masterStudentId is None or new_student.masterStudentId is None:
+            return JSONResponse(
+                {"ok": False, "error": "Both student records need a master identity record"},
+                status_code=409,
+            )
+        old_student.masterStudentId = new_student.masterStudentId
+        db.commit()
+        student = load_student(db, student_id=new_student.id)
+        return {"ok": True, "student": student_json(student)}
+
     # ── edit a student identity field ──────────────────────────────
     if body.op == "student":
         if body.field not in STUDENT_FIELDS | {"current_status"}:
