@@ -40,15 +40,18 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
 
 **Public** — `client/app/page.jsx`
 
-- Look up a student by enrollment number and see every paper, semester by semester
+- Look up a student by enrollment number and see every paper, semester by semester;
+  latest reappear attempts are used for the main result, with attempt history available
 - Internal / external / total marks, grade and credits per paper
-- SGPA per semester and a running CGPA
+- SGPA per semester and a running CGPA (shown as “CGPA”)
+- Full record/semester print view for marksheet-style output
 
 **Analytics** — `client/app/stats/page.jsx` and `client/app/simulator/page.jsx`
 
 - **Batch statistics** (`/stats`) — average SGPA per semester, average CGPA, pass
   percentage (best attempt per paper), grade distribution, CGPA distribution and
-  % above 8/9. Top/bottom-10 performer lists appear only for a signed-in admin.
+  % above 8/9. Filter by batch, college, branch and section. Top/bottom-10
+  performer lists appear only for a signed-in admin.
 - **CGPA simulator** (`/simulator`) — enter expected grades or marks for upcoming
   papers and see the projected SGPA/CGPA, optionally combined with the stored
   record for an enrollment number.
@@ -61,6 +64,13 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
 - **Export** — download a batch's results as Excel, either one semester or all
 - **Edit a record** — look up a student, correct a wrongly parsed detail;
   editing marks recomputes that semester's SGPA and the CGPA automatically
+- **Maintain student records** — maintain regular/not-promoted status and, for
+  not-promoted students, their current class/cohort; map an old roll number to a
+  student's new roll number; add marks for a selected student
+- **Sections** — create sections and assign students in bulk. Section statistics
+  become useful once section assignments exist.
+- **Branch and college admin management** — Super Admins can add branches and
+  create college admin accounts. College admins are scoped to their own college.
 - **Natural Language SQL Academic Assistant** — ask questions about the results
   in plain English; a Groq-hosted model (default `openai/gpt-oss-120b`, set
   `GROQ_API_KEY` in `server/.env`) answers by running validated, read-only SQL
@@ -69,9 +79,11 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
 
 ### Admin authentication
 
-Credentials live in `server/.env` (`ADMIN_USERNAME` / `ADMIN_PASSWORD`). A
-successful login sets an HMAC-signed, HttpOnly session cookie (7-day expiry,
-signed with `AUTH_SECRET`). FastAPI enforces it on every admin API route;
+The Super Admin credentials live in `server/.env` (`ADMIN_USERNAME` /
+`ADMIN_PASSWORD`). Super Admins can create college-scoped admin accounts from
+the console. A successful login sets an HMAC-signed, HttpOnly session cookie
+(7-day expiry, signed with `AUTH_SECRET`). FastAPI enforces authentication and
+college scope on admin API routes;
 `client/middleware.js` gates the /admin pages by forwarding the cookie to
 `GET /api/auth/me` and acting on the answer, so the frontend holds no secrets.
 
@@ -90,7 +102,7 @@ signed with `AUTH_SECRET`). FastAPI enforces it on every admin API route;
   POST /api/ingest/{job}/publish
       │                       bulk upserts in 500-student chunks:
       ▼                       colleges, programmes, batches, exam sessions,
-  PostgreSQL                  papers, results, SGPA, CGPA
+  TiDB / MySQL                papers, results, SGPA, CGPA
 ```
 
 Everything happens inside the FastAPI process — the parsed JSON (~27 MB for a
@@ -101,7 +113,7 @@ status payloads.
 
 - Node.js 18.18+
 - Python 3.12+
-- PostgreSQL (the deployed instance runs on Neon)
+- TiDB Cloud (MySQL compatible; the application and Prisma schema use MySQL)
 
 ## Setup
 
@@ -113,10 +125,10 @@ python -m venv venv && venv\Scripts\activate     # PowerShell
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `ADMIN_USERNAME`,
+Copy `.env.example` to `.env` and fill in `DATABASE_URL_MYSQL`, `ADMIN_USERNAME`,
 `ADMIN_PASSWORD`, and `AUTH_SECRET` (generate one:
 `python -c "import secrets; print(secrets.token_hex(32))"`). Apply the schema
-(Prisma owns migrations; it reads `DATABASE_URL` from `server/.env`):
+(Prisma owns migrations; it reads `DATABASE_URL_MYSQL` from `server/.env`):
 
 ```bash
 npx prisma@6 db push --skip-generate
@@ -182,16 +194,22 @@ it via a rewrite in `next.config.mjs`, so browser requests stay same-origin.
 | Route | Method | Auth | Purpose |
 | --- | --- | --- | --- |
 | `/api/result/{rollno}` | GET | public | Full record for one enrollment number — papers, exam sessions, SGPA history |
-| `/api/batch-info` | GET | public | All batch years, or `?batch=YYYY` for that batch's semesters |
+| `/api/batch-info` | GET | public | Batch years, semesters, colleges, branches and sections for statistics filters |
 | `/api/auth/login` | POST | public | `{username, password}` → sets the session cookie |
 | `/api/auth/logout` | POST | public | Clears the session cookie |
 | `/api/auth/me` | GET | public | `{authenticated, username}` |
 | `/api/ingest` | POST | admin | Upload a result PDF; starts a background parse job |
 | `/api/ingest/{job_id}` | GET | admin | Job state, review summary, publish progress |
 | `/api/ingest/{job_id}/publish` | POST | admin | Write the parsed records to the database |
-| `/api/admin/edit` | POST | admin | `op: "student"` edits an identity field; `op: "result"` edits marks/grade and recomputes |
+| `/api/admin/edit` | POST | admin | Edit student/result fields, maintain status/current cohort, map roll numbers, or add marks |
+| `/api/admin/sections` | POST | admin | Create a section |
+| `/api/admin/sections/assign` | POST | admin | Bulk-assign students to a section |
+| `/api/stats/sections` | GET | public | Section choices and student counts for a batch |
+| `/api/admin/branch-options` | GET | admin | Branch choices for admin forms |
+| `/api/admin/branches` | POST | Super Admin | Add a branch |
+| `/api/auth/college-admins` | GET/POST | Super Admin | List or create college admin accounts |
 | `/api/download-excel` | GET | admin | `?batch=YYYY&semester=N`, or `&downloadAll=true` for the whole batch |
-| `/api/stats` | GET | public* | `?batch=YYYY` — batch aggregates; *top/bottom performers only with an admin session |
+| `/api/stats` | GET | public* | Batch aggregates; filter with batch, college, branch and section; *top/bottom performers only with an admin session |
 | `/api/cgpa-simulator` | POST | public | what-if papers → projected SGPA/CGPA (optionally combined with a stored record) |
 | `/api/admin/chat` | POST | admin | Natural Language SQL Academic Assistant (Groq) — plain-English question → read-only SQL → answer |
 
@@ -201,22 +219,25 @@ Defined in `server/prisma/schema.prisma`; `server/app/models.py` mirrors it
 with SQLAlchemy and must be kept in sync. Prisma remains the source of truth
 for migrations (run `npx prisma@6 db push --skip-generate` from `server/`).
 
-`College`, `Programme`, `Batch` and `Paper` are the lookups. A `Student` belongs
-to the first three, and an `ExamSession` identifies one declared result (exam
+`College`, `Programme`, `Batch`, `Branch`, `Section` and `Paper` are the lookups.
+A `Student` belongs to its college, programme and batch, and can be assigned a
+branch and section. `MasterStudent` stores the student's maintained status and,
+when applicable, current class/cohort. An `ExamSession` identifies one declared result (exam
 name + programme + semester + batch). A `StudentResult` is one paper's marks for
 one student in one exam session — unique on that triple, so re-publishing the
 same PDF updates rather than duplicates. `StudentSgpa` holds per-semester SGPA;
 `Student.cgpa` is the credit-weighted average across them.
 
-### Ingestion notes
+### TiDB/MySQL notes
 
 - **Idempotent.** Everything is upserted on natural keys, and a student's results
   for an exam session are deleted and rewritten as a unit. Re-uploading is safe.
 - **Bulk.** Students are written in 500-row chunks — one multi-row upsert per
   entity per chunk — so a full PDF publishes in a handful of statements instead
   of per-student round-trips.
-- **Neon cold starts.** Publishing warms the database first and retries
-  transient connection errors with backoff, since Neon auto-suspends when idle.
+- Configure `DATABASE_ENGINE=mysql` and `DATABASE_URL_MYSQL` for TiDB/MySQL.
+  The connection URL should include TiDB Cloud's required TLS option; the
+  example uses `sslaccept=strict` for Prisma.
 - **Semester spellings.** The same semester appears as `"01"` in some PDFs and
   `"1"` in others. `batch-info` coalesces them for display, and `download-excel`
   matches every variant so a request for `"1"` still finds results filed as `"01"`.
@@ -239,4 +260,22 @@ from `client/` when it became the single backend.
 ## Stack
 
 Next.js 15 (App Router, Turbopack) · React 19 · Tailwind CSS 4 · FastAPI ·
-SQLAlchemy 2 · PostgreSQL · Prisma (migrations) · PyMuPDF · pandas · openpyxl
+SQLAlchemy 2 · TiDB/MySQL · Prisma (migrations) · PyMuPDF · pandas · openpyxl
+
+## Remaining work
+
+- Populate student status and current class/cohort values in the database. Existing
+  rows are not assigned automatically; admins maintain these through the console.
+- Create sections and assign students before section-wise analytics can show
+  meaningful cohort statistics. Existing section assignments are currently empty.
+- Create college admin accounts through the Super Admin console where needed.
+- Define and implement a dedicated official marksheet PDF workflow if a generated,
+  downloadable PDF is required. The current marksheet option uses browser printing.
+- Add “Extra Time” classification for passout students who reappear. This is
+  intentionally deferred for now.
+- Exercise PDF upload, review and publish with representative source PDFs against
+  the intended TiDB database before relying on that workflow in production.
+
+The checked local configuration points to TiDB's `test` database. Production
+database settings are environment-specific and are not updated by this README or
+by local configuration changes.
