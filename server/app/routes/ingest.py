@@ -24,7 +24,7 @@ from sqlalchemy import delete, func, text, tuple_
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import OperationalError
 
-from app.auth import require_admin
+from app.auth import AdminPrincipal, COLLEGE_ADMIN, require_admin
 from app.db import SessionLocal
 from app.models import (
     Batch,
@@ -70,6 +70,7 @@ def _new_job(filename: str) -> Dict[str, Any]:
     job = {
         "id": uuid.uuid4().hex,
         "filename": filename,
+        "_owner_college_id": None,
         "state": "parsing",  # parsing | parsed | publishing | done | error
         "error": None,
         "summary": None,
@@ -139,6 +140,24 @@ def _parse_worker(job: Dict[str, Any], tmp_path: str):
     try:
         parsed = IPUResultParser().parse_pdf(tmp_path)
         students = parsed.get("students") or []
+        owner_college_id = job.get("_owner_college_id")
+        if owner_college_id is not None:
+            db = SessionLocal()
+            try:
+                college = db.query(College).filter(
+                    College.id == owner_college_id
+                ).first()
+                expected_code = college.code.strip().casefold() if college else None
+            finally:
+                db.close()
+            uploaded_codes = {
+                str(s.get("college_code") or "").strip().casefold()
+                for s in students
+            }
+            if expected_code is None or uploaded_codes != {expected_code}:
+                raise ValueError(
+                    "PDF must contain results only for your assigned college."
+                )
         job["_students"] = students
         job["_scheme_papers"] = parsed.get("scheme_papers") or []
         job["summary"] = _summarize(parsed)
@@ -156,7 +175,7 @@ def _parse_worker(job: Dict[str, Any], tmp_path: str):
 
 @router.post("/ingest")
 async def start_ingest(
-    file: UploadFile = File(...), _admin: str = Depends(require_admin)
+    file: UploadFile = File(...), _admin: AdminPrincipal = Depends(require_admin)
 ):
     suffix = os.path.splitext(file.filename or "upload.pdf")[-1] or ".pdf"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
@@ -164,6 +183,8 @@ async def start_ingest(
         tmp_path = tmp.name
 
     job = _new_job(file.filename or "upload.pdf")
+    if _admin.role == COLLEGE_ADMIN:
+        job["_owner_college_id"] = _admin.college_id or -1
     threading.Thread(
         target=_parse_worker, args=(job, tmp_path), daemon=True
     ).start()
@@ -171,9 +192,12 @@ async def start_ingest(
 
 
 @router.get("/ingest/{job_id}")
-def job_status(job_id: str, _admin: str = Depends(require_admin)):
+def job_status(job_id: str, _admin: AdminPrincipal = Depends(require_admin)):
     job = _jobs.get(job_id)
     if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if (_admin.role == COLLEGE_ADMIN
+            and job.get("_owner_college_id") != _admin.college_id):
         raise HTTPException(status_code=404, detail="Job not found")
     return _public_view(job)
 
@@ -554,6 +578,22 @@ def _publish_worker(job: Dict[str, Any]):
     job["stats"] = stats
     db = SessionLocal()
     try:
+        if job.get("_owner_college_id") is not None:
+            college = db.query(College).filter(
+                College.id == job["_owner_college_id"]
+            ).first()
+            expected_code = college.code.strip().casefold() if college is not None else None
+            uploaded_codes = {
+                str(s.get("college_code") or "").strip().casefold()
+                for s in students
+            }
+            if expected_code is None or uploaded_codes != {expected_code}:
+                job["state"] = "error"
+                job["error"] = (
+                    "This PDF must contain results only for your assigned college. "
+                    "No records were published."
+                )
+                return
         # Wake the database first so a Neon cold start doesn't fail the batch.
         _with_retry(lambda: db.execute(text("SELECT 1")))
 
@@ -589,9 +629,12 @@ def _publish_worker(job: Dict[str, Any]):
 
 
 @router.post("/ingest/{job_id}/publish")
-def publish(job_id: str, _admin: str = Depends(require_admin)):
+def publish(job_id: str, _admin: AdminPrincipal = Depends(require_admin)):
     job = _jobs.get(job_id)
     if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if (_admin.role == COLLEGE_ADMIN
+            and job.get("_owner_college_id") != _admin.college_id):
         raise HTTPException(status_code=404, detail="Job not found")
     if job["state"] != "parsed":
         raise HTTPException(

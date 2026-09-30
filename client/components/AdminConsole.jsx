@@ -95,26 +95,30 @@ export default function AdminConsole() {
             desc="Look up a student by enrollment number and correct any wrongly parsed detail. Marks edits recompute SGPA and CGPA automatically."
             onClick={() => setView("edit")}
           />
-          <ConsoleCard
-            label="Manage"
-            title="Branches"
-            desc="Add a branch under a programme and review the branches available to result uploads."
-            onClick={() => setView("branches")}
-          />
+          {role === "super_admin" && (
+            <>
+              <ConsoleCard
+                label="Manage"
+                title="Branches"
+                desc="Add a branch under a programme and review the branches available to result uploads."
+                onClick={() => setView("branches")}
+              />
+              <ConsoleCard
+                label="Access"
+                title="College admins"
+                desc="Create and review administrator accounts linked to a college."
+                onClick={() => setView("admins")}
+              />
+            </>
+          )}
           {role === "super_admin" && (
             <ConsoleCard
-              label="Access"
-              title="College admins"
-              desc="Create and review administrator accounts linked to a college."
-              onClick={() => setView("admins")}
+              label="Ask"
+              title="SQL Academic Assistant"
+              desc="Ask questions about the results in plain English — the assistant answers by running read-only SQL and shows every query it used."
+              onClick={() => setView("chat")}
             />
           )}
-          <ConsoleCard
-            label="Ask"
-            title="SQL Academic Assistant"
-            desc="Ask questions about the results in plain English — the assistant answers by running read-only SQL and shows every query it used."
-            onClick={() => setView("chat")}
-          />
           <ConsoleCard
             label="Analyze"
             title="Batch statistics"

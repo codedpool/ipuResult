@@ -8,7 +8,12 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth import require_admin
+from app.auth import (
+    AdminPrincipal,
+    require_admin,
+    require_college_access,
+    require_super_admin,
+)
 from app.db import get_db
 from app.grading import recompute_for_student
 from app.models import Branch, ExamSession, Paper, Programme, SchemePaper, Student, StudentResult
@@ -60,7 +65,7 @@ class AddBranchBody(BaseModel):
 
 @router.get("/branch-options")
 def branch_options(db: Session = Depends(get_db),
-                   _admin: str = Depends(require_admin)):
+                   _admin: AdminPrincipal = Depends(require_super_admin)):
     programmes = db.query(Programme).order_by(Programme.name).all()
     branches = db.query(Branch).join(Programme).order_by(Programme.name, Branch.name).all()
     return {
@@ -74,7 +79,7 @@ def branch_options(db: Session = Depends(get_db),
 
 @router.post("/branches")
 def add_branch(body: AddBranchBody, db: Session = Depends(get_db),
-               _admin: str = Depends(require_admin)):
+               _admin: AdminPrincipal = Depends(require_super_admin)):
     programme = db.query(Programme).filter(Programme.id == body.programme_id).first()
     if programme is None:
         return JSONResponse({"ok": False, "error": "Programme not found"}, status_code=404)
@@ -101,10 +106,11 @@ def add_branch(body: AddBranchBody, db: Session = Depends(get_db),
 
 @router.get("/result-options/{roll_number}")
 def result_options(roll_number: str, db: Session = Depends(get_db),
-                   _admin: str = Depends(require_admin)):
+                   _admin: AdminPrincipal = Depends(require_admin)):
     student = db.query(Student).filter(Student.roll_number == roll_number).first()
     if student is None:
         return JSONResponse({"error": "Student not found"}, status_code=404)
+    require_college_access(_admin, student.collegeId)
     papers = db.query(Paper).filter(
         Paper.programmeId == student.programmeId
     ).order_by(Paper.semester, Paper.code).all()
@@ -126,12 +132,13 @@ def result_options(roll_number: str, db: Session = Depends(get_db),
 
 @router.post("/add-result")
 def add_result(body: AddResultBody, db: Session = Depends(get_db),
-               _admin: str = Depends(require_admin)):
+               _admin: AdminPrincipal = Depends(require_admin)):
     student = db.query(Student).filter(Student.roll_number == body.roll_number.strip()).first()
     paper = db.query(Paper).filter(Paper.id == body.paper_id).first()
     session = db.query(ExamSession).filter(ExamSession.id == body.exam_session_id).first()
     if student is None:
         return JSONResponse({"ok": False, "error": "Student not found"}, status_code=404)
+    require_college_access(_admin, student.collegeId)
     if paper is None or session is None:
         return JSONResponse({"ok": False, "error": "Paper or exam session not found"}, status_code=404)
     if paper.programmeId != student.programmeId or session.programmeId != student.programmeId:
@@ -205,7 +212,7 @@ def add_result(body: AddResultBody, db: Session = Depends(get_db),
 
 @router.post("/edit")
 def edit(body: EditBody, db: Session = Depends(get_db),
-         _admin: str = Depends(require_admin)):
+         _admin: AdminPrincipal = Depends(require_admin)):
     if body.op == "map_roll":
         old_roll = (body.old_roll_number or "").strip()
         new_roll = (body.new_roll_number or "").strip()
@@ -221,6 +228,8 @@ def edit(body: EditBody, db: Session = Depends(get_db),
                 {"ok": False, "error": "Both enrollment numbers must have a student record"},
                 status_code=404,
             )
+        require_college_access(_admin, old_student.collegeId)
+        require_college_access(_admin, new_student.collegeId)
         if old_student.masterStudentId is None or new_student.masterStudentId is None:
             return JSONResponse(
                 {"ok": False, "error": "Both student records need a master identity record"},
@@ -250,7 +259,8 @@ def edit(body: EditBody, db: Session = Depends(get_db),
         if existing is None:
             return JSONResponse(
                 {"ok": False, "error": "Student not found"}, status_code=404
-        )
+            )
+        require_college_access(_admin, existing.collegeId)
         try:
             if body.field == "current_status":
                 if existing.masterStudent is None:
@@ -289,6 +299,9 @@ def edit(body: EditBody, db: Session = Depends(get_db),
             return JSONResponse(
                 {"ok": False, "error": "Result not found"}, status_code=404
             )
+        result_student = db.query(Student).filter(Student.id == existing.studentId).first()
+        if result_student is not None:
+            require_college_access(_admin, result_student.collegeId)
 
         if "internal_marks" in fields:
             existing.internal_marks = to_int_or_none(fields["internal_marks"])

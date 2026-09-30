@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app.auth import require_admin
+from app.auth import AdminPrincipal, require_super_admin
 from app.config import GROQ_API_KEY, GROQ_MODEL
 from app.db import engine
 
@@ -168,7 +168,7 @@ class ChatBody(BaseModel):
 
 
 @router.post("/chat")
-def chat(body: ChatBody, _admin: str = Depends(require_admin)):
+def chat(body: ChatBody, _admin: AdminPrincipal = Depends(require_super_admin)):
     if not GROQ_API_KEY:
         return JSONResponse(
             {"error": "GROQ_API_KEY is not configured on the server."}, status_code=503)

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session, selectinload
 
-from app.auth import require_admin
+from app.auth import AdminPrincipal, COLLEGE_ADMIN, require_admin
 from app.db import get_db
 from app.models import Batch, ExamSession, Paper, Student, StudentResult
 
@@ -32,7 +32,7 @@ def download_excel(
     semester: Optional[str] = None,
     downloadAll: str = "false",
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _admin: AdminPrincipal = Depends(require_admin),
 ):
     download_all = downloadAll == "true"
 
@@ -57,6 +57,8 @@ def download_excel(
         )
         .filter(Student.batchId == batch_record.id)
     )
+    if _admin.role == COLLEGE_ADMIN:
+        q = q.filter(Student.collegeId == _admin.college_id)
     if not download_all and semester:
         q = q.filter(ExamSession.semester.in_(sem_variants(semester)))
 

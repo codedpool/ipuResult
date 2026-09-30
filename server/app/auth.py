@@ -115,6 +115,12 @@ def require_super_admin(request: Request) -> AdminPrincipal:
     return principal
 
 
+def require_college_access(principal: AdminPrincipal, college_id: int) -> None:
+    """Reject a college administrator trying to access another college."""
+    if principal.role == COLLEGE_ADMIN and principal.college_id != college_id:
+        raise HTTPException(status_code=403, detail="Access is limited to your college")
+
+
 class LoginBody(BaseModel):
     username: str
     password: str

@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from app.auth import verify_token
+from app.auth import COLLEGE_ADMIN, _principal, verify_token
 from app.config import SESSION_COOKIE
 from app.db import get_db
 from app.models import Batch
@@ -89,7 +89,9 @@ def batch_stats(
     scope = ' AND (:section_id IS NULL OR `sectionId` = :section_id)'
     params = {"bid": bid, "section_id": section_id}
 
-    is_admin = verify_token(request.cookies.get(SESSION_COOKIE)) is not None
+    username = verify_token(request.cookies.get(SESSION_COOKIE))
+    principal = _principal(username) if username else None
+    is_admin = principal is not None
 
     # ── coverage + CGPA aggregates ─────────────────────────────────
     row = db.execute(text(
@@ -201,11 +203,15 @@ def batch_stats(
     # ── top / bottom performers (admin only — names students) ──────
     if is_admin:
         def performers(order: str):
+            college_scope = " AND `collegeId` = :college_id" if principal.role == COLLEGE_ADMIN else ""
+            performer_params = {**params}
+            if principal.role == COLLEGE_ADMIN:
+                performer_params["college_id"] = principal.college_id
             rows = db.execute(text(
                 'SELECT roll_number, name, cgpa FROM `Student` '
-                'WHERE `batchId` = :bid' + scope + ' AND cgpa IS NOT NULL '
+                'WHERE `batchId` = :bid' + scope + college_scope + ' AND cgpa IS NOT NULL '
                 f'ORDER BY cgpa {order}, roll_number ASC LIMIT 10'),
-                params).mappings()
+                performer_params).mappings()
             return [{"roll_number": r["roll_number"], "name": r["name"],
                      "cgpa": r["cgpa"]} for r in rows]
         payload["top_performers"] = performers("DESC")
