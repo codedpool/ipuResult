@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Student, StudentResult
+from app.models import MasterStudent, Student, StudentResult
 
 
 def _iso(dt: Optional[datetime]) -> Optional[str]:
@@ -115,6 +115,11 @@ def student_json(student: Student) -> Dict[str, Any]:
         "current_status": (
             student.masterStudent.current_status if student.masterStudent is not None else None
         ),
+        "current_batch": (
+            batch_json(student.masterStudent.currentBatch)
+            if student.masterStudent is not None and student.masterStudent.currentBatch is not None
+            else None
+        ),
         "branch": (
             {"id": student.branch.id, "name": student.branch.name}
             if student.branch is not None else None
@@ -142,7 +147,7 @@ def load_student(db: Session, *, roll_number: Optional[str] = None,
         selectinload(Student.college),
         selectinload(Student.programme),
         selectinload(Student.batch),
-        selectinload(Student.masterStudent),
+        selectinload(Student.masterStudent).selectinload(MasterStudent.currentBatch),
         selectinload(Student.branch),
         selectinload(Student.section),
         selectinload(Student.scheme),

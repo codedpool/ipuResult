@@ -49,6 +49,7 @@ model Batch {
   students    Student[]
   ExamSession ExamSession[]
   sections    Section[]
+  currentStudents MasterStudent[] @relation("CurrentStudentBatch")
 }
 
 // Permanent student identity. The enrollment number is the authoritative
@@ -60,7 +61,11 @@ model MasterStudent {
   name              String
   sid               String?
   current_status    String?
+  currentBatch      Batch?    @relation("CurrentStudentBatch", fields: [currentBatchId], references: [id], onDelete: SetNull)
+  currentBatchId    Int?
   students          Student[]
+
+  @@index([currentBatchId])
 }
 
 model Branch {

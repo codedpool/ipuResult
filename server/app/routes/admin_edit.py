@@ -16,7 +16,7 @@ from app.auth import (
 )
 from app.db import get_db
 from app.grading import recompute_for_student
-from app.models import Branch, ExamSession, Paper, Programme, SchemePaper, Student, StudentResult
+from app.models import Batch, Branch, ExamSession, Paper, Programme, SchemePaper, Student, StudentResult
 from app.routes.batch_info import norm_sem
 from app.serializers import load_student, student_json
 
@@ -242,7 +242,7 @@ def edit(body: EditBody, db: Session = Depends(get_db),
 
     # ── edit a student identity field ──────────────────────────────
     if body.op == "student":
-        if body.field not in STUDENT_FIELDS | {"current_status"}:
+        if body.field not in STUDENT_FIELDS | {"current_status", "current_batch"}:
             return JSONResponse(
                 {"ok": False, "error": f'Field "{body.field}" is not editable'},
                 status_code=400,
@@ -262,21 +262,30 @@ def edit(body: EditBody, db: Session = Depends(get_db),
             )
         require_college_access(_admin, existing.collegeId)
         try:
-            if body.field == "current_status":
+            if body.field in {"current_status", "current_batch"}:
                 if existing.masterStudent is None:
                     return JSONResponse(
                         {"ok": False, "error": "Student has no master identity record"},
                         status_code=409,
                     )
-                status = str(v or "").strip().lower().replace(" ", "_")
-                if status in {"regular_student", "regular"}:
-                    status = "regular"
-                if status not in STUDENT_STATUS_VALUES:
-                    return JSONResponse(
-                        {"ok": False, "error": "Status must be regular or not promoted"},
-                        status_code=400,
-                    )
-                existing.masterStudent.current_status = status
+                if body.field == "current_status":
+                    status = str(v or "").strip().lower().replace(" ", "_")
+                    if status in {"regular_student", "regular"}:
+                        status = "regular"
+                    if status not in STUDENT_STATUS_VALUES:
+                        return JSONResponse(
+                            {"ok": False, "error": "Status must be regular or not promoted"},
+                            status_code=400,
+                        )
+                    existing.masterStudent.current_status = status
+                else:
+                    batch = db.query(Batch).filter(Batch.year == str(v or "").strip()).first()
+                    if batch is None:
+                        return JSONResponse(
+                            {"ok": False, "error": "Choose an existing batch year"},
+                            status_code=400,
+                        )
+                    existing.masterStudent.currentBatchId = batch.id
             else:
                 setattr(existing, body.field, v)
             db.commit()

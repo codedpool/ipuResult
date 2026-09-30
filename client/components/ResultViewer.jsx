@@ -700,6 +700,24 @@ export function ResultRecord({ student, onReset, edit }) {
                 : undefined
             }
           />
+          {student.current_status === "not_promoted" && (
+            <Particular
+              label="Current class / cohort"
+              value={student.current_batch?.year || "Not assigned"}
+              mono
+              onEdit={
+                edit
+                  ? () => setDialog({
+                      kind: "student",
+                      field: "current_batch",
+                      label: "Current class / cohort",
+                      value: student.current_batch?.year || "",
+                      mono: true,
+                    })
+                  : undefined
+              }
+            />
+          )}
           <Particular
             label="Student ID"
             value={student.sid}

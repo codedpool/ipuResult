@@ -77,6 +77,9 @@ class Batch(Base):
 
     students: Mapped[List["Student"]] = relationship(back_populates="batch")
     sections: Mapped[List["Section"]] = relationship(back_populates="batch")
+    currentStudents: Mapped[List["MasterStudent"]] = relationship(
+        back_populates="currentBatch"
+    )
 
 
 class MasterStudent(Base):
@@ -87,8 +90,14 @@ class MasterStudent(Base):
     name: Mapped[str] = mapped_column(String)
     sid: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     current_status: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    currentBatchId: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("Batch.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     students: Mapped[List["Student"]] = relationship(back_populates="masterStudent")
+    currentBatch: Mapped[Optional["Batch"]] = relationship(
+        back_populates="currentStudents"
+    )
 
 
 class Branch(Base):
