@@ -4,13 +4,15 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import require_admin
 from app.db import get_db
 from app.grading import recompute_for_student
-from app.models import Student, StudentResult
+from app.models import ExamSession, Paper, SchemePaper, Student, StudentResult
+from app.routes.batch_info import norm_sem
 from app.serializers import load_student, student_json
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -39,6 +41,120 @@ class EditBody(BaseModel):
     # op == "result"
     resultId: Optional[int] = None
     fields: Optional[Dict[str, Any]] = None
+
+
+class AddResultBody(BaseModel):
+    roll_number: str
+    paper_id: int
+    exam_session_id: int
+    internal_marks: Optional[int] = None
+    external_marks: Optional[int] = None
+    total_marks: Optional[int] = None
+    grade: str
+
+
+@router.get("/result-options/{roll_number}")
+def result_options(roll_number: str, db: Session = Depends(get_db),
+                   _admin: str = Depends(require_admin)):
+    student = db.query(Student).filter(Student.roll_number == roll_number).first()
+    if student is None:
+        return JSONResponse({"error": "Student not found"}, status_code=404)
+    papers = db.query(Paper).filter(
+        Paper.programmeId == student.programmeId
+    ).order_by(Paper.semester, Paper.code).all()
+    sessions = db.query(ExamSession).filter(
+        ExamSession.programmeId == student.programmeId,
+        or_(ExamSession.batchId == student.batchId, ExamSession.batchId.is_(None)),
+    ).order_by(ExamSession.semester, ExamSession.exam_name).all()
+    return {
+        "papers": [{
+            "id": p.id, "code": p.code, "name": p.name,
+            "semester": p.semester, "credits": p.credits,
+        } for p in papers],
+        "exam_sessions": [{
+            "id": e.id, "exam_name": e.exam_name, "semester": e.semester,
+            "examination_type": e.examination_type,
+        } for e in sessions],
+    }
+
+
+@router.post("/add-result")
+def add_result(body: AddResultBody, db: Session = Depends(get_db),
+               _admin: str = Depends(require_admin)):
+    student = db.query(Student).filter(Student.roll_number == body.roll_number.strip()).first()
+    paper = db.query(Paper).filter(Paper.id == body.paper_id).first()
+    session = db.query(ExamSession).filter(ExamSession.id == body.exam_session_id).first()
+    if student is None:
+        return JSONResponse({"ok": False, "error": "Student not found"}, status_code=404)
+    if paper is None or session is None:
+        return JSONResponse({"ok": False, "error": "Paper or exam session not found"}, status_code=404)
+    if paper.programmeId != student.programmeId or session.programmeId != student.programmeId:
+        return JSONResponse(
+            {"ok": False, "error": "Paper and exam session must match the student's programme"},
+            status_code=400,
+        )
+    if session.batchId is not None and session.batchId != student.batchId:
+        return JSONResponse(
+            {"ok": False, "error": "Exam session batch must match the student's batch"},
+            status_code=400,
+        )
+    if (paper.semester and session.semester
+            and norm_sem(paper.semester) != norm_sem(session.semester)):
+        return JSONResponse(
+            {"ok": False, "error": "Paper and exam session semesters must match"},
+            status_code=400,
+        )
+    if db.query(StudentResult.id).filter(
+        StudentResult.studentId == student.id,
+        StudentResult.paperId == paper.id,
+        StudentResult.examSessionId == session.id,
+    ).first():
+        return JSONResponse(
+            {"ok": False, "error": "A result for this paper and exam session already exists"},
+            status_code=409,
+        )
+    total = body.total_marks
+    if total is None and (body.internal_marks is not None or body.external_marks is not None):
+        total = (body.internal_marks or 0) + (body.external_marks or 0)
+    if total is None:
+        return JSONResponse(
+            {"ok": False, "error": "Enter total marks or at least one component mark"},
+            status_code=400,
+        )
+    grade = body.grade.strip().upper()
+    if not grade:
+        return JSONResponse({"ok": False, "error": "Grade is required"}, status_code=400)
+
+    scheme_paper = None
+    if student.schemeId is not None:
+        scheme_paper = db.query(SchemePaper).filter(
+            SchemePaper.schemeId == student.schemeId,
+            or_(SchemePaper.official_code == paper.code,
+                SchemePaper.legacy_code == paper.code),
+        ).first()
+    db.add(StudentResult(
+        studentId=student.id,
+        paperId=paper.id,
+        schemePaperId=scheme_paper.id if scheme_paper else None,
+        examSessionId=session.id,
+        internal_marks=body.internal_marks,
+        external_marks=body.external_marks,
+        total_marks=total,
+        grade=grade,
+        has_internal=body.internal_marks is not None,
+        credits_secured=None,
+    ))
+    try:
+        db.flush()
+        recompute_for_student(db, student.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return JSONResponse(
+            {"ok": False, "error": "A result for this paper and exam session already exists"},
+            status_code=409,
+        )
+    return {"ok": True, "student": student_json(load_student(db, student_id=student.id))}
 
 
 @router.post("/edit")

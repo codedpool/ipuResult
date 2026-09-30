@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Masthead, ResultRecord, Eyebrow } from "./ResultViewer";
 
 export default function AdminEdit({ onBack }) {
@@ -13,6 +13,27 @@ export default function AdminEdit({ onBack }) {
   const [mapConfirm, setMapConfirm] = useState("");
   const [mapError, setMapError] = useState(null);
   const [mapping, setMapping] = useState(false);
+  const [resultOptions, setResultOptions] = useState({ papers: [], exam_sessions: [] });
+  const [newResult, setNewResult] = useState({
+    paper_id: "", exam_session_id: "", internal_marks: "",
+    external_marks: "", total_marks: "", grade: "",
+  });
+  const [addError, setAddError] = useState(null);
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    if (!student?.roll_number) {
+      setResultOptions({ papers: [], exam_sessions: [] });
+      return;
+    }
+    fetch(`/api/admin/result-options/${encodeURIComponent(student.roll_number)}`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || "Could not load result options");
+        setResultOptions(data);
+      })
+      .catch((e) => setAddError(e.message));
+  }, [student?.roll_number]);
 
   async function handleSearch(e) {
     e.preventDefault();
@@ -21,6 +42,7 @@ export default function AdminEdit({ onBack }) {
     setLoading(true);
     setNotfound(false);
     setError(false);
+    setAddError(null);
     setStudent(null);
     setFlash(null);
     try {
@@ -93,9 +115,43 @@ export default function AdminEdit({ onBack }) {
     setMapping(false);
   }
 
+  async function handleAddResult(e) {
+    e.preventDefault();
+    setAdding(true);
+    setAddError(null);
+    try {
+      const payload = {
+        ...newResult,
+        roll_number: student.roll_number,
+        paper_id: Number(newResult.paper_id),
+        exam_session_id: Number(newResult.exam_session_id),
+        internal_marks: newResult.internal_marks === "" ? null : Number(newResult.internal_marks),
+        external_marks: newResult.external_marks === "" ? null : Number(newResult.external_marks),
+        total_marks: newResult.total_marks === "" ? null : Number(newResult.total_marks),
+      };
+      const res = await fetch("/api/admin/add-result", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || data.detail || "Could not add result");
+      setStudent(data.student);
+      setFlash("Result added · SGPA and CGPA recomputed.");
+      setNewResult({
+        paper_id: "", exam_session_id: "", internal_marks: "",
+        external_marks: "", total_marks: "", grade: "",
+      });
+    } catch (e) {
+      setAddError(e.message);
+    } finally {
+      setAdding(false);
+    }
+  }
+
   return (
-    <main className="bg-paper text-ink lg:h-dvh lg:overflow-hidden">
-      <div className="mx-auto flex h-full w-full max-w-[96rem] flex-col px-6 py-6 sm:px-10 lg:py-6">
+    <main className="min-h-dvh bg-paper text-ink">
+      <div className="mx-auto flex min-h-dvh w-full max-w-[96rem] flex-col px-6 py-6 sm:px-10 lg:py-6">
         {onBack && (
           <button
             type="button"
@@ -157,6 +213,75 @@ export default function AdminEdit({ onBack }) {
         {student && (
           <>
             <ResultRecord student={student} edit={edit} />
+            <form
+              onSubmit={handleAddResult}
+              className="no-print mt-6 max-w-3xl border-t border-rule-2 pt-4"
+            >
+              <Eyebrow>Add marks for this student</Eyebrow>
+              <p className="mt-1 font-sans text-[12px] text-ink-3">
+                Add a missing paper result from an existing exam session. Saving recomputes SGPA and CGPA.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <Eyebrow>Paper</Eyebrow>
+                  <select
+                    required
+                    value={newResult.paper_id}
+                    onChange={(e) => setNewResult({ ...newResult, paper_id: e.target.value })}
+                    className="mt-1 w-full border-0 border-b border-rule-2 bg-paper py-2 font-sans text-sm text-ink outline-none focus:border-accent"
+                  >
+                    <option value="">Select paper</option>
+                    {resultOptions.papers.map((paper) => (
+                      <option key={paper.id} value={paper.id}>
+                        {paper.semester ? `Sem ${paper.semester} · ` : ""}{paper.code}{paper.name ? ` · ${paper.name}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <Eyebrow>Exam session</Eyebrow>
+                  <select
+                    required
+                    value={newResult.exam_session_id}
+                    onChange={(e) => setNewResult({ ...newResult, exam_session_id: e.target.value })}
+                    className="mt-1 w-full border-0 border-b border-rule-2 bg-paper py-2 font-sans text-sm text-ink outline-none focus:border-accent"
+                  >
+                    <option value="">Select session</option>
+                    {resultOptions.exam_sessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        Sem {session.semester} · {session.exam_name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {["internal_marks", "external_marks", "total_marks", "grade"].map((field) => (
+                  <label key={field} className="block">
+                    <Eyebrow>{field.replaceAll("_", " ")}</Eyebrow>
+                    <input
+                      required={field === "grade"}
+                      type={field === "grade" ? "text" : "number"}
+                      min={field === "grade" ? undefined : 0}
+                      step={field === "grade" ? undefined : 1}
+                      value={newResult[field]}
+                      onChange={(e) => setNewResult({ ...newResult, [field]: e.target.value })}
+                      autoComplete="off"
+                      className="mt-1 w-full border-0 border-b border-rule-2 bg-transparent py-2 font-mono text-sm uppercase text-ink outline-none focus:border-accent"
+                    />
+                  </label>
+                ))}
+              </div>
+              {resultOptions.papers.length === 0 && (
+                <p className="mt-2 font-sans text-[12px] text-ink-3">No papers are available for this programme.</p>
+              )}
+              {addError && <p className="mt-2 font-sans text-[12px] text-fail">{addError}</p>}
+              <button
+                type="submit"
+                disabled={adding || resultOptions.papers.length === 0 || resultOptions.exam_sessions.length === 0}
+                className="mt-4 rounded-[2px] bg-accent px-4 py-2.5 font-sans text-[10px] font-medium uppercase tracking-[0.16em] text-paper disabled:opacity-50"
+              >
+                {adding ? "Saving" : "Add result"}
+              </button>
+            </form>
             <form
               onSubmit={handleMapRoll}
               className="no-print mt-6 max-w-xl border-t border-rule-2 pt-4"
