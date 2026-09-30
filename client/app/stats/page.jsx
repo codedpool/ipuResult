@@ -84,7 +84,11 @@ function PerformerTable({ title, rows }) {
 export default function StatsPage() {
   const [batches, setBatches] = useState([]);
   const [batch, setBatch] = useState("");
+  const [colleges, setColleges] = useState([]);
+  const [branches, setBranches] = useState([]);
   const [sections, setSections] = useState([]);
+  const [collegeId, setCollegeId] = useState("");
+  const [branchId, setBranchId] = useState("");
   const [sectionId, setSectionId] = useState("");
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -99,17 +103,27 @@ export default function StatsPage() {
   }, []);
 
   useEffect(() => {
+    setColleges([]);
+    setBranches([]);
     setSections([]);
+    setCollegeId("");
+    setBranchId("");
     setSectionId("");
     setStats(null);
     if (!batch) return;
-    fetch(`/api/stats/sections?batch=${encodeURIComponent(batch)}`)
+    fetch(`/api/stats/filters?batch=${encodeURIComponent(batch)}`)
       .then(async (r) => {
         const data = await r.json();
-        if (!r.ok) throw new Error(data.error || "Failed to load sections");
+        if (!r.ok) throw new Error(data.error || "Failed to load filters");
+        setColleges(data.colleges || []);
+        setBranches(data.branches || []);
         setSections(data.sections || []);
       })
-      .catch(() => setSections([]));
+      .catch(() => {
+        setColleges([]);
+        setBranches([]);
+        setSections([]);
+      });
   }, [batch]);
 
   useEffect(() => {
@@ -117,6 +131,8 @@ export default function StatsPage() {
     setLoading(true);
     setError(null);
     const params = new URLSearchParams({ batch });
+    if (collegeId) params.set("college_id", collegeId);
+    if (branchId) params.set("branch_id", branchId);
     if (sectionId) params.set("section_id", sectionId);
     fetch(`/api/stats?${params.toString()}`)
       .then(async (r) => {
@@ -126,11 +142,16 @@ export default function StatsPage() {
       .then(setStats)
       .catch((e) => { setStats(null); setError(e.message); })
       .finally(() => setLoading(false));
-  }, [batch, sectionId]);
+  }, [batch, collegeId, branchId, sectionId]);
 
   const maxSgpa = 10;
   const maxGrade = stats ? Math.max(...stats.grade_distribution.map((g) => g.count), 1) : 1;
   const maxCgpaBin = stats ? Math.max(...stats.cgpa_distribution.map((b) => b.count), 1) : 1;
+  const selectedScope = [
+    colleges.find((college) => String(college.id) === collegeId)?.code,
+    branches.find((branch) => String(branch.id) === branchId)?.name,
+    sections.find((section) => String(section.id) === sectionId)?.name,
+  ].filter(Boolean).join(" · ");
 
   return (
     <main className="min-h-dvh bg-paper text-ink">
@@ -140,7 +161,7 @@ export default function StatsPage() {
           <div>
             <Eyebrow>Analytics</Eyebrow>
             <h2 className="mt-1 font-display text-2xl text-ink">
-              {stats?.section ? `Section ${stats.section.name} Statistics` : "Batch Statistics"}
+              {selectedScope ? `${selectedScope} Statistics` : "Batch Statistics"}
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -153,6 +174,8 @@ export default function StatsPage() {
                 value={batch}
                 onChange={(value) => {
                   setBatch(value);
+                  setCollegeId("");
+                  setBranchId("");
                   setSectionId("");
                   setStats(null);
                 }}
@@ -163,6 +186,36 @@ export default function StatsPage() {
                 }))}
               />
             </div>
+            {batch && colleges.length > 0 && (
+              <div className="w-44">
+                <Select
+                  id="college"
+                  value={collegeId}
+                  onChange={(value) => { setCollegeId(value); setBranchId(""); setSectionId(""); }}
+                  placeholder="All colleges"
+                  options={colleges.map((college) => ({
+                    value: String(college.id),
+                    label: `${college.code} · ${college.students.toLocaleString()} students`,
+                  }))}
+                />
+              </div>
+            )}
+            {batch && branches.length > 0 && (
+              <div className="w-44">
+                <Select
+                  id="branch"
+                  value={branchId}
+                  onChange={(value) => { setBranchId(value); setSectionId(""); }}
+                  placeholder="All branches"
+                  options={branches
+                    .filter((branch) => !collegeId || branch.college_ids.includes(Number(collegeId)))
+                    .map((branch) => ({
+                      value: String(branch.id),
+                      label: `${branch.name} · ${branch.students.toLocaleString()} students`,
+                    }))}
+                />
+              </div>
+            )}
             {batch && sections.length > 0 && (
               <div className="w-44">
                 <Select
@@ -170,10 +223,13 @@ export default function StatsPage() {
                   value={sectionId}
                   onChange={setSectionId}
                   placeholder="All sections"
-                  options={sections.map((section) => ({
-                    value: String(section.id),
-                    label: `${section.name} · ${section.students.toLocaleString()} students`,
-                  }))}
+                  options={sections
+                    .filter((section) => !collegeId || String(section.college_id) === collegeId)
+                    .filter((section) => !branchId || String(section.branch_id) === branchId)
+                    .map((section) => ({
+                      value: String(section.id),
+                      label: `${section.name} · ${section.students.toLocaleString()} students`,
+                    }))}
                 />
               </div>
             )}
@@ -183,8 +239,7 @@ export default function StatsPage() {
         {!batch && (
           <div className="mt-10 flex items-center justify-center rounded-[2px] border border-dashed border-rule-2 px-6 py-20">
             <p className="max-w-sm text-center font-sans text-sm leading-relaxed text-ink-3">
-              Select a batch to see its academic statistics. Choose a section too
-              to view section-wise averages, pass rates and grade distributions.
+              Select a batch, then narrow its statistics by college, branch or section.
             </p>
           </div>
         )}

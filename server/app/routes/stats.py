@@ -68,10 +68,52 @@ def stats_sections(batch: str, db: Session = Depends(get_db)):
     ]}
 
 
+@router.get("/stats/filters")
+def stats_filters(batch: str, db: Session = Depends(get_db)):
+    """College and branch filters available for a batch's statistics."""
+    batch_record = db.query(Batch).filter(Batch.year == batch).first()
+    if batch_record is None:
+        return JSONResponse({"error": "Batch not found"}, status_code=404)
+    bid = batch_record.id
+    colleges = db.execute(text(
+        'SELECT c.id, c.name, c.code, COUNT(s.id) AS students '
+        'FROM `College` c JOIN `Student` s ON s.`collegeId` = c.id '
+        'WHERE s.`batchId` = :bid GROUP BY c.id, c.name, c.code ORDER BY c.name'
+    ), {"bid": bid}).mappings()
+    branches = db.execute(text(
+        'SELECT b.id, b.name, COUNT(s.id) AS students, '
+        'GROUP_CONCAT(DISTINCT s.`collegeId`) AS college_ids '
+        'FROM `Branch` b JOIN `Student` s ON s.`branchId` = b.id '
+        'WHERE s.`batchId` = :bid GROUP BY b.id, b.name ORDER BY b.name'
+    ), {"bid": bid}).mappings()
+    sections = db.execute(text(
+        'SELECT sec.id, sec.name, sec.`collegeId` AS college_id, '
+        'sec.`branchId` AS branch_id, COUNT(s.id) AS students '
+        'FROM `Section` sec LEFT JOIN `Student` s '
+        'ON s.`sectionId` = sec.id AND s.`batchId` = :bid '
+        'WHERE sec.`batchId` = :bid '
+        'GROUP BY sec.id, sec.name, sec.`collegeId`, sec.`branchId` '
+        'ORDER BY sec.name'
+    ), {"bid": bid}).mappings()
+    return {
+        "colleges": [{"id": r["id"], "name": r["name"], "code": r["code"], "students": r["students"]} for r in colleges],
+        "branches": [{
+            "id": r["id"], "name": r["name"], "students": r["students"],
+            "college_ids": [int(i) for i in (r["college_ids"] or "").split(",") if i],
+        } for r in branches],
+        "sections": [{
+            "id": r["id"], "name": r["name"], "college_id": r["college_id"],
+            "branch_id": r["branch_id"], "students": r["students"],
+        } for r in sections],
+    }
+
+
 @router.get("/stats")
 def batch_stats(
     batch: str,
     request: Request,
+    college_id: Optional[int] = None,
+    branch_id: Optional[int] = None,
     section_id: Optional[int] = None,
     db: Session = Depends(get_db),
 ):
@@ -80,14 +122,38 @@ def batch_stats(
         return JSONResponse({"error": "Batch not found"}, status_code=404)
     bid = batch_record.id
     section_record = None
+    if college_id is not None and not db.execute(text(
+        'SELECT 1 FROM `Student` WHERE `batchId` = :bid AND `collegeId` = :college_id LIMIT 1'
+    ), {"bid": bid, "college_id": college_id}).first():
+        return JSONResponse({"error": "College not found for this batch"}, status_code=404)
+    if branch_id is not None and not db.execute(text(
+        'SELECT 1 FROM `Student` WHERE `batchId` = :bid AND `branchId` = :branch_id '
+        'AND (:college_id IS NULL OR `collegeId` = :college_id) LIMIT 1'
+    ), {"bid": bid, "branch_id": branch_id, "college_id": college_id}).first():
+        return JSONResponse({"error": "Branch not found for this batch and college"}, status_code=404)
     if section_id is not None:
         section_record = db.execute(text(
-            'SELECT id, name FROM `Section` WHERE id = :sid AND `batchId` = :bid'
-        ), {"sid": section_id, "bid": bid}).mappings().first()
+            'SELECT id, name FROM `Section` WHERE id = :sid AND `batchId` = :bid '
+            'AND (:college_id IS NULL OR `collegeId` = :college_id) '
+            'AND (:branch_id IS NULL OR `branchId` = :branch_id)'
+        ), {"sid": section_id, "bid": bid, "college_id": college_id,
+            "branch_id": branch_id}).mappings().first()
         if section_record is None:
             return JSONResponse({"error": "Section not found for this batch"}, status_code=404)
-    scope = ' AND (:section_id IS NULL OR `sectionId` = :section_id)'
-    params = {"bid": bid, "section_id": section_id}
+    scope = (
+        ' AND (:college_id IS NULL OR `collegeId` = :college_id)'
+        ' AND (:branch_id IS NULL OR `branchId` = :branch_id)'
+        ' AND (:section_id IS NULL OR `sectionId` = :section_id)'
+    )
+    student_scope = (
+        ' AND (:college_id IS NULL OR s.`collegeId` = :college_id)'
+        ' AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
+        ' AND (:section_id IS NULL OR s.`sectionId` = :section_id)'
+    )
+    params = {
+        "bid": bid, "college_id": college_id, "branch_id": branch_id,
+        "section_id": section_id,
+    }
 
     username = verify_token(request.cookies.get(SESSION_COOKIE))
     principal = _principal(username) if username else None
@@ -101,7 +167,8 @@ def batch_stats(
         'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9 '
         'FROM `Student` WHERE `batchId` = :bid' + scope), params).mappings().one()
     students, with_cgpa = row["students"], row["with_cgpa"]
-    if section_id is None and students < MIN_STUDENTS:
+    if (college_id is None and branch_id is None and section_id is None
+            and students < MIN_STUDENTS):
         return JSONResponse(
             {"error": f"Not enough published data for batch {batch} — statistics "
                       "are shown only for batches with substantial ingested results."},
@@ -128,7 +195,7 @@ def batch_stats(
     sem_rows = db.execute(text(
         'SELECT g.semester, SUM(g.sgpa) AS total, COUNT(*) AS n '
         'FROM `StudentSgpa` g JOIN `Student` s ON s.id = g.student_id '
-        'WHERE s.`batchId` = :bid AND (:section_id IS NULL OR s.`sectionId` = :section_id) '
+        'WHERE s.`batchId` = :bid' + student_scope + ' '
         'GROUP BY g.semester'), params).mappings()
     merged = defaultdict(lambda: [0.0, 0])
     for r in sem_rows:
@@ -150,7 +217,7 @@ def batch_stats(
         '                   OR (sr.grade NOT IN :known AND sr.total_marks >= 40) '
         '              THEN 1 ELSE 0 END) AS passed '
         '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
-        '  WHERE s.`batchId` = :bid AND (:section_id IS NULL OR s.`sectionId` = :section_id) '
+        '  WHERE s.`batchId` = :bid' + student_scope + ' '
         '  GROUP BY sr.`studentId`, sr.`paperId`) q'
     ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
     pass_row = db.execute(pass_stmt, {
@@ -165,7 +232,7 @@ def batch_stats(
     grade_rows = db.execute(text(
         'SELECT sr.grade, COUNT(*) AS n '
         'FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
-        'WHERE s.`batchId` = :bid AND (:section_id IS NULL OR s.`sectionId` = :section_id) '
+        'WHERE s.`batchId` = :bid' + student_scope + ' '
         'GROUP BY sr.grade'), params).mappings()
     counts = {r["grade"]: r["n"] for r in grade_rows}
     total_results = sum(counts.values())
