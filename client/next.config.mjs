@@ -8,7 +8,7 @@ const API_URL = process.env.API_URL ?? "http://localhost:8000";
 const nextConfig = {
   experimental: {
     // Allow result PDFs up to 100 MB through the Next.js proxy.
-    proxyClientMaxBodySize: "100mb",
+    middlewareClientMaxBodySize: "100mb",
   },
 
   async rewrites() {
