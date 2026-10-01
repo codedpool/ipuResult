@@ -45,6 +45,9 @@ export default function AdminEdit({ onBack }) {
     setAddError(null);
     setStudent(null);
     setFlash(null);
+    setPreviousRoll("");
+    setMapConfirm("");
+    setMapError(null);
     try {
       const res = await fetch(`/api/result/${roll}`);
       if (res.status === 404) {
@@ -288,18 +291,26 @@ export default function AdminEdit({ onBack }) {
             >
               <Eyebrow>Upgrade student mapping</Eyebrow>
               <p className="mt-1 font-sans text-[12px] text-ink-3">
-                Link a previous enrollment number to this student&apos;s master identity.
-                Both records must already exist.
+                Search for the upgraded student first. Then enter the old enrollment
+                number below; both student records must already exist.
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end">
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <Eyebrow>Previous enrollment</Eyebrow>
+                  <Eyebrow>Old enrollment number</Eyebrow>
                   <input
                     value={previousRoll}
                     onChange={(e) => setPreviousRoll(e.target.value)}
                     required
                     autoComplete="off"
                     className="mt-1 w-full border-0 border-b border-rule-2 bg-transparent py-2 font-mono text-sm text-ink outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="block">
+                  <Eyebrow>New enrollment number</Eyebrow>
+                  <input
+                    value={student.roll_number}
+                    readOnly
+                    className="mt-1 w-full border-0 border-b border-rule-2 bg-surface py-2 font-mono text-sm text-ink-2 outline-none"
                   />
                 </label>
                 <label className="block">
@@ -312,14 +323,22 @@ export default function AdminEdit({ onBack }) {
                     className="mt-1 w-full border-0 border-b border-rule-2 bg-transparent py-2 font-sans text-sm text-ink outline-none focus:border-accent"
                   />
                 </label>
-                <button
-                  type="submit"
-                  disabled={mapping || mapConfirm.trim().toLowerCase() !== "confirm"}
-                  className="rounded-[2px] bg-accent px-4 py-2.5 font-sans text-[10px] font-medium uppercase tracking-[0.16em] text-paper disabled:opacity-50"
-                >
-                  {mapping ? "Mapping" : "Map roll"}
-                </button>
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    disabled={mapping || mapConfirm.trim().toLowerCase() !== "confirm" || !previousRoll.trim()}
+                    className="rounded-[2px] bg-accent px-4 py-2.5 font-sans text-[10px] font-medium uppercase tracking-[0.16em] text-paper disabled:opacity-50"
+                  >
+                    {mapping ? "Mapping" : "Map old to new"}
+                  </button>
+                </div>
               </div>
+              {previousRoll.trim() && (
+                <p className="mt-2 font-sans text-[12px] text-ink-2">
+                  Old <span className="font-mono">{previousRoll.trim()}</span> will share
+                  the student identity for new <span className="font-mono">{student.roll_number}</span>.
+                </p>
+              )}
               {mapError && <p className="mt-2 font-sans text-[12px] text-fail">{mapError}</p>}
             </form>
           </>
