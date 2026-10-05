@@ -19,4 +19,8 @@ certifi==2025.11.12        # CA bundle for verified TiDB Cloud TLS
 python-dotenv==1.2.2       # loads server/.env
 openpyxl==3.1.5            # .xlsx writer for /api/download-excel
 reportlab>=4.0,<5.0        # server-generated downloadable semester grade sheets
-groq==1.6.0                # Natural Language SQL Academic Assistant
+
+# Natural Language SQL Academic Assistant (app/agent/) — LangGraph workflow
+langgraph==1.2.13          # StateGraph orchestration (ambiguity/validate/execute nodes)
+langchain-core==1.6.6      # message types + Runnable, pulled in by langgraph regardless
+langchain-groq==1.1.3      # ChatGroq: tool-calling + structured output for the agent nodes

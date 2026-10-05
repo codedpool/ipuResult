@@ -89,7 +89,7 @@ export default function AdminChat({ onBack }) {
       }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "The assistant is unavailable.");
-      setMessages((ms) => [...ms, { role: "assistant", content: data.answer, queries: data.queries }]);
+      setMessages((ms) => [...ms, { role: "assistant", content: data.answer, queries: data.queries, status: data.status }]);
     } catch (e) {
       setMessages((ms) => [...ms, { role: "assistant", content: `⚠ ${e.message}`, queries: [] }]);
     } finally {
@@ -149,11 +149,11 @@ export default function AdminChat({ onBack }) {
                 </div>
               ) : (
                 <div className="max-w-full sm:max-w-[92%]">
-                  <Eyebrow>Assistant</Eyebrow>
+                  <Eyebrow>{m.status === "ambiguous" ? "Needs clarification" : "Assistant"}</Eyebrow>
                   <div className="mt-1 whitespace-pre-wrap rounded-[3px] border border-rule-2 bg-surface px-4 py-3 font-sans text-[13.5px] leading-relaxed text-ink">
                     {m.content}
                   </div>
-                  {m.queries?.map((q, j) => (
+                  {m.status !== "ambiguous" && m.queries?.map((q, j) => (
                     <QueryDetails key={j} q={q} index={j} />
                   ))}
                 </div>
