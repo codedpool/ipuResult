@@ -87,7 +87,14 @@ export default function AdminChat({ onBack }) {
         window.location.assign("/admin/login");
         return;
       }
-      const data = await res.json();
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        // Non-JSON body — e.g. a proxy/connection failure (server restarted,
+        // network blip) rather than an application error.
+        throw new Error("Lost connection to the server while answering — please try again.");
+      }
       if (!res.ok) throw new Error(data.error || "The assistant is unavailable.");
       setMessages((ms) => [...ms, { role: "assistant", content: data.answer, queries: data.queries, status: data.status }]);
     } catch (e) {
