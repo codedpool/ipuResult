@@ -53,6 +53,7 @@ def chat(body: ChatBody, _admin: AdminPrincipal = Depends(require_super_admin)):
         "round": 0,
         "ambiguous": False,
         "clarification": None,
+        "tool_error": None,
         "pending": [],
         "executed": [],
         "answer": None,

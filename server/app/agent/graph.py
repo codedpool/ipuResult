@@ -16,6 +16,7 @@ compiled, not per request.
 import json
 from typing import Literal
 
+from groq import BadRequestError
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
@@ -61,7 +62,12 @@ def clarify(state: ChatState) -> dict:
     return {"answer": text, "status": "ambiguous", "executed": []}
 
 
-def route_after_agent(state: ChatState) -> Literal["end", "validate", "limit_reached"]:
+def route_after_agent(state: ChatState) -> Literal["agent", "end", "validate", "limit_reached"]:
+    if state.get("tool_error"):
+        # Groq rejected the generation outright (malformed tool-call JSON, or the
+        # model answering in plain text when a tool call was expected) — a nudge
+        # was already appended, so retry rather than failing the whole request.
+        return "limit_reached" if state["round"] >= MAX_ROUNDS else "agent"
     last = state["messages"][-1]
     if not getattr(last, "tool_calls", None):
         return "end"
@@ -139,15 +145,40 @@ def _build_graph():
         msgs = ([SystemMessage(content=AMBIGUITY_PROMPT)]
                 + _history_messages(state["history"])
                 + [HumanMessage(content=state["question"][:2000])])
-        result: AmbiguityCheck = ambiguity_llm.invoke(msgs)
+        try:
+            result: AmbiguityCheck = ambiguity_llm.invoke(msgs)
+        except BadRequestError:
+            # Fail open: if the classifier call itself gets rejected, don't block
+            # the whole feature on it — let the main agent attempt an answer.
+            return {"ambiguous": False, "clarification": None}
         return {
             "ambiguous": bool(result.is_ambiguous),
             "clarification": result.clarifying_question if result.is_ambiguous else None,
         }
 
     def agent(state: ChatState) -> dict:
-        response = agent_llm.invoke(state["messages"])
-        updates = {"messages": state["messages"] + [response], "round": state["round"] + 1}
+        try:
+            response = agent_llm.invoke(state["messages"])
+        except BadRequestError as e:
+            # Groq occasionally rejects a generation outright (malformed tool-call
+            # JSON, or the model answering in plain text instead of calling
+            # run_sql) with a 400. Treat it like any other self-correctable
+            # mistake: feed the error back and retry, rather than failing the
+            # whole request — same philosophy as the validate -> agent loop.
+            reason = str(e).split("\n")[0][:300]
+            nudge = HumanMessage(content=(
+                f"Your previous attempt failed ({reason}). Call the run_sql tool "
+                "directly with a single valid SQL string in its `sql` argument — "
+                "don't write the query as plain text or markdown."
+            ))
+            return {
+                "messages": state["messages"] + [nudge],
+                "round": state["round"] + 1,
+                "tool_error": reason,
+            }
+
+        updates = {"messages": state["messages"] + [response], "round": state["round"] + 1,
+                   "tool_error": None}
         if not getattr(response, "tool_calls", None):
             content = (response.content or "").strip()
             updates["answer"] = content or (
@@ -173,7 +204,7 @@ def _build_graph():
     workflow.add_edge("clarify", END)
     workflow.add_conditional_edges("agent", route_after_agent,
                                     {"end": END, "validate": "validate",
-                                     "limit_reached": "limit_reached"})
+                                     "limit_reached": "limit_reached", "agent": "agent"})
     workflow.add_conditional_edges("validate", route_after_validate,
                                     {"execute": "execute", "agent": "agent"})
     workflow.add_edge("execute", "agent")

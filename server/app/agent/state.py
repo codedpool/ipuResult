@@ -20,6 +20,7 @@ class ChatState(TypedDict):
     round: int
     ambiguous: bool
     clarification: Optional[str]
+    tool_error: Optional[str]  # set when the model's generation itself was rejected by Groq
     pending: List[dict]  # tool calls that passed validation, awaiting execution
     executed: List[dict]
     answer: Optional[str]
