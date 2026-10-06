@@ -1,6 +1,7 @@
 venv/
 __pycache__/
 *.pyc
+.ipynb_checkpoints/
 
 # Source PDFs and generated output run to tens of megabytes each and are kept
 # locally only. The directories themselves are tracked via .gitkeep.
