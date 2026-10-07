@@ -25,11 +25,16 @@ SCHEMA_DOC = """
 TiDB/MySQL schema (table and mixed-case column names MUST be backtick-quoted):
 
 `College`(id, code, name)
-`Programme`(id, code, name)
+`Programme`(id, code, name)              -- name is ALWAYS 'BACHELOR OF TECHNOLOGY' for every row;
+                                          -- it never distinguishes a discipline — use `Branch` for that
+`Branch`(id, name, `programmeId`)        -- the actual discipline, e.g. 'INFORMATION TECHNOLOGY',
+                                          -- 'COMPUTER SCIENCE AND ENGINEERING'
+`Section`(id, name, `collegeId`, `branchId`, `batchId`)  -- sparse: most students have no section yet
 `Batch`(id, year)                      -- year is TEXT like '2022'
 `Paper`(id, code, name, credits, semester, `programmeId`)
 `Student`(id, roll_number, name, sid, scheme_id, `collegeId`, `programmeId`,
-          "batchId", cgpa)             -- cgpa DOUBLE PRECISION, may be NULL
+          `batchId`, `branchId`, `sectionId`, cgpa)  -- cgpa DOUBLE PRECISION, may be NULL;
+                                          -- branchId/sectionId are nullable FKs to Branch/Section
 `ExamSession`(id, exam_name, semester, `batchId`, examination_type,
               result_date, `programmeId`)
 `StudentResult`(id, `studentId`, `paperId`, `examSessionId`, internal_marks,
@@ -38,6 +43,15 @@ TiDB/MySQL schema (table and mixed-case column names MUST be backtick-quoted):
 `StudentSgpa`(id, student_id, semester, sgpa, total_credits, created_at)
 
 Domain rules:
+- A branch/discipline name (e.g. "IT", "CSE", "ECE") is ALWAYS in `Branch`.name,
+  joined via `Student`.branchId = `Branch`.id — never search `Programme` or
+  `Paper` for it. Common abbreviations: IT = 'INFORMATION TECHNOLOGY',
+  CSE = 'COMPUTER SCIENCE AND ENGINEERING' (several CSE specializations also
+  exist, e.g. '... - DATA SCIENCE'), ECE = 'ELECTRONICS AND COMMUNICATIONS
+  ENGINEERING'. Match with `Branch`.name LIKE '%...%' since exact names vary.
+  If unsure which Branch row(s) match, query `Branch` directly first
+  (SELECT id, name FROM Branch WHERE name LIKE '%...%') rather than guessing
+  across other tables.
 - Grades: O=10, A+=9, A=8, B+=7, B=6, C=5, P=4, F=0 grade points. Passing
   grades are O, A+, A, B+, B, C, P. When grade is not one of these known
   letters, a paper counts as passed if total_marks >= 40.
