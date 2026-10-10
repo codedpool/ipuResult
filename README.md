@@ -69,8 +69,10 @@ server/                     FastAPI backend — API, auth, DB access, PDF parsin
 - **Maintain student records** — maintain regular/not-promoted status and, for
   not-promoted students, their current class/cohort; map an old roll number to a
   student's new roll number; add marks for a selected student
-- **Sections** — create sections and assign students in bulk. Section statistics
-  become useful once section assignments exist.
+- **Sections** — import a CSV roster (`name`, `enrollment_number`, `branch`,
+  `section`) to create or reuse sections and map existing students automatically;
+  view each roster or assign students manually. College and batch come from the
+  student's result record, and the CSV branch must match that student's branch.
 - **Branch and college admin management** — Super Admins can add branches and
   create college admin accounts. College admins are scoped to their own college.
 - **Natural Language SQL Academic Assistant** — ask questions about the results
@@ -207,6 +209,8 @@ it via a rewrite in `next.config.mjs`, so browser requests stay same-origin.
 | `/api/admin/edit` | POST | admin | Edit student/result fields, maintain status/current cohort, map roll numbers, or add marks |
 | `/api/admin/sections` | POST | admin | Create a section |
 | `/api/admin/sections/assign` | POST | admin | Bulk-assign students to a section |
+| `/api/admin/sections/import-csv` | POST | admin | Create/reuse sections and map existing students from a CSV roster |
+| `/api/admin/sections/{section_id}/students` | GET | admin | List students assigned to a section |
 | `/api/stats/sections` | GET | public | Section choices and student counts for a batch |
 | `/api/admin/branch-options` | GET | admin | Branch choices for admin forms |
 | `/api/admin/branches` | POST | Super Admin | Add a branch |
