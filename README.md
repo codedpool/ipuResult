@@ -284,3 +284,4 @@ SQLAlchemy 2 · TiDB/MySQL · Prisma (migrations) · PyMuPDF · pandas · openpy
 The checked local configuration points to TiDB's `test` database. Production
 database settings are environment-specific and are not updated by this README or
 by local configuration changes.
+
