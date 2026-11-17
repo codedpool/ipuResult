@@ -51,7 +51,7 @@ function ChartCard({ title, note, children }) {
   );
 }
 
-function PerformerTable({ title, rows, bare = false }) {
+function PerformerTable({ title, rows, metricLabel = "CGPA", bare = false }) {
   const content = (
     <div className="overflow-x-auto">
       <table className="mt-2 w-full min-w-[22rem] border-collapse">
@@ -60,7 +60,7 @@ function PerformerTable({ title, rows, bare = false }) {
             <th className="py-1 pr-3 font-sans text-[10px] font-semibold uppercase tracking-[0.14em]">#</th>
             <th className="py-1 pr-3 font-sans text-[10px] font-semibold uppercase tracking-[0.14em]">Enrollment</th>
             <th className="py-1 pr-3 font-sans text-[10px] font-semibold uppercase tracking-[0.14em]">Name</th>
-            <th className="py-1 text-right font-sans text-[10px] font-semibold uppercase tracking-[0.14em]">CGPA</th>
+            <th className="py-1 text-right font-sans text-[10px] font-semibold uppercase tracking-[0.14em]">{metricLabel}</th>
           </tr>
         </thead>
         <tbody>
@@ -69,7 +69,7 @@ function PerformerTable({ title, rows, bare = false }) {
               <td className="py-1.5 pr-3 font-mono text-[12px] text-ink-3">{i + 1}</td>
               <td className="py-1.5 pr-3 font-mono text-[12px] text-ink">{r.roll_number}</td>
               <td className="py-1.5 pr-3 font-sans text-[12px] text-ink-2">{r.name}</td>
-              <td className="py-1.5 text-right font-mono text-[12px] tabular-nums text-accent">{r.cgpa?.toFixed(2)}</td>
+              <td className="py-1.5 text-right font-mono text-[12px] tabular-nums text-accent">{r.value?.toFixed(2)}</td>
             </tr>
           ))}
         </tbody>
@@ -85,10 +85,10 @@ function PerformerTable({ title, rows, bare = false }) {
   );
 }
 
-/* Collapsible full list of students above a CGPA threshold — can run into
-   the thousands for the 8+ bucket, so it stays closed by default with a
-   scroll cap once opened. */
-function ThresholdList({ label, threshold, rows }) {
+/* Collapsible full list of students above a threshold — can run into the
+   thousands for the 8+ bucket, so it stays closed by default with a scroll
+   cap once opened. */
+function ThresholdList({ label, threshold, rows, metricLabel = "CGPA" }) {
   return (
     <details className="rounded-[3px] border border-rule-2 bg-surface">
       <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 sm:px-5">
@@ -97,8 +97,8 @@ function ThresholdList({ label, threshold, rows }) {
       </summary>
       <div className="max-h-96 overflow-y-auto border-t border-rule px-4 pb-4 sm:px-5 sm:pb-5">
         {rows.length === 0
-          ? <p className="pt-3 font-sans text-sm text-ink-3">No students above {threshold} CGPA in this scope.</p>
-          : <PerformerTable rows={rows} bare />}
+          ? <p className="pt-3 font-sans text-sm text-ink-3">No students above {threshold} {metricLabel} in this scope.</p>
+          : <PerformerTable rows={rows} metricLabel={metricLabel} bare />}
       </div>
     </details>
   );
@@ -178,6 +178,7 @@ export default function StatsPage() {
   const [collegeId, setCollegeId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [sectionId, setSectionId] = useState("");
+  const [semester, setSemester] = useState(""); // "" = Overall
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -202,6 +203,7 @@ export default function StatsPage() {
     setCollegeId("");
     setBranchId("");
     setSectionId("");
+    setSemester("");
     setStats(null);
     if (!batch) return;
     fetch(`/api/stats/filters?batch=${encodeURIComponent(batch)}`)
@@ -227,6 +229,7 @@ export default function StatsPage() {
     if (collegeId) params.set("college_id", collegeId);
     if (branchId) params.set("branch_id", branchId);
     if (sectionId) params.set("section_id", sectionId);
+    if (semester) params.set("semester", semester);
     fetch(`/api/stats?${params.toString()}`)
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).error || "Failed to load statistics");
@@ -235,7 +238,7 @@ export default function StatsPage() {
       .then(setStats)
       .catch((e) => { setStats(null); setError(e.message); })
       .finally(() => setLoading(false));
-  }, [batch, collegeId, branchId, sectionId]);
+  }, [batch, collegeId, branchId, sectionId, semester]);
 
   // Compare tab — every college/branch/section side by side. Only scoped by
   // levels ABOVE the one being compared, same rule the backend enforces.
@@ -258,7 +261,8 @@ export default function StatsPage() {
 
   const maxSgpa = 10;
   const maxGrade = stats ? Math.max(...stats.grade_distribution.map((g) => g.count), 1) : 1;
-  const maxCgpaBin = stats ? Math.max(...stats.cgpa_distribution.map((b) => b.count), 1) : 1;
+  const maxCgpaBin = stats ? Math.max(...stats.metric_distribution.map((b) => b.count), 1) : 1;
+  const metricLabel = stats?.metric === "sgpa" ? "SGPA" : "CGPA";
   const selectedScope = [
     colleges.find((college) => String(college.id) === collegeId)?.code,
     branches.find((branch) => String(branch.id) === branchId)?.name,
@@ -384,20 +388,42 @@ export default function StatsPage() {
 
             {tab === "overview" && (
               <div role="tabpanel" className="tab-fade mt-6">
+                <div className="mb-5 flex flex-wrap items-center gap-3">
+                  <Eyebrow>Semester</Eyebrow>
+                  <div className="w-36">
+                    <Select
+                      id="overview-semester"
+                      value={semester}
+                      onChange={setSemester}
+                      options={[
+                        { value: "", label: "Overall" },
+                        ...stats.coverage.semesters_ingested.map((s) => ({
+                          value: s, label: `Sem ${s}`,
+                        })),
+                      ]}
+                    />
+                  </div>
+                  <p className="font-sans text-[11.5px] text-ink-3">
+                    {semester
+                      ? `Showing semester ${stats.semester} — CGPA figures below become that semester's SGPA.`
+                      : "Cumulative CGPA across the whole programme so far."}
+                  </p>
+                </div>
+
                 {/* headline tiles */}
                 <dl className="grid grid-cols-2 gap-x-8 gap-y-6 sm:grid-cols-3 lg:grid-cols-6">
                   <Tile label="Students" value={stats.coverage.students.toLocaleString()} />
-                  <Tile label="Average CGPA" value={stats.avg_cgpa?.toFixed?.(2) ?? stats.avg_cgpa} />
+                  <Tile label={`Average ${metricLabel}`} value={stats.avg_metric?.toFixed?.(2) ?? stats.avg_metric} />
                   <Tile label="Papers passed" value={stats.pass_pct != null ? `${stats.pass_pct}%` : "—"}
                         sub="best attempt per paper" />
-                  <Tile label="CGPA above 8" value={stats.cgpa_above_8_pct != null ? `${stats.cgpa_above_8_pct}%` : "—"} />
-                  <Tile label="CGPA above 9" value={stats.cgpa_above_9_pct != null ? `${stats.cgpa_above_9_pct}%` : "—"} />
-                  <Tile label="CGPA above 9.5" value={stats.cgpa_above_9_5_pct != null ? `${stats.cgpa_above_9_5_pct}%` : "—"} />
+                  <Tile label={`${metricLabel} above 8`} value={stats.metric_above_8_pct != null ? `${stats.metric_above_8_pct}%` : "—"} />
+                  <Tile label={`${metricLabel} above 9`} value={stats.metric_above_9_pct != null ? `${stats.metric_above_9_pct}%` : "—"} />
+                  <Tile label={`${metricLabel} above 9.5`} value={stats.metric_above_9_5_pct != null ? `${stats.metric_above_9_5_pct}%` : "—"} />
                 </dl>
 
                 {/* charts */}
                 <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-                  <ChartCard title="Average SGPA by semester" note="Scale 0–10 · semester-wise trend">
+                  <ChartCard title="Average SGPA by semester" note="Scale 0–10 · every ingested semester">
                     {stats.semester_avg_sgpa.length === 0 && (
                       <p className="font-sans text-sm text-ink-3">No SGPA records.</p>
                     )}
@@ -413,7 +439,7 @@ export default function StatsPage() {
                     ))}
                   </ChartCard>
 
-                  <ChartCard title="Grade distribution" note="All recorded attempts">
+                  <ChartCard title="Grade distribution" note={semester ? `Semester ${stats.semester} only` : "All recorded attempts"}>
                     {stats.grade_distribution.map((g) => (
                       <BarRow
                         key={g.grade}
@@ -426,15 +452,15 @@ export default function StatsPage() {
                     ))}
                   </ChartCard>
 
-                  <ChartCard title="CGPA distribution" note={`Students with a CGPA (${stats.coverage.students_with_cgpa.toLocaleString()})`}>
-                    {stats.cgpa_distribution.map((b) => (
+                  <ChartCard title={`${metricLabel} distribution`} note={`Students with a ${metricLabel} (${stats.coverage.students_with_metric.toLocaleString()})`}>
+                    {stats.metric_distribution.map((b) => (
                       <BarRow
                         key={b.range}
                         label={b.range}
                         value={b.count}
                         max={maxCgpaBin}
                         display={`${b.count.toLocaleString()} · ${b.pct}%`}
-                        title={`CGPA ${b.range}: ${b.count.toLocaleString()} students (${b.pct}%)`}
+                        title={`${metricLabel} ${b.range}: ${b.count.toLocaleString()} students (${b.pct}%)`}
                       />
                     ))}
                   </ChartCard>
@@ -444,15 +470,15 @@ export default function StatsPage() {
                 {stats.top_performers && (
                   <>
                     <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-                      <PerformerTable title="Top 10 by CGPA (admin view)" rows={stats.top_performers} />
-                      <PerformerTable title="Bottom 10 by CGPA (admin view)" rows={stats.bottom_performers} />
+                      <PerformerTable title={`Top 10 by ${metricLabel} (admin view)`} rows={stats.top_performers} metricLabel={metricLabel} />
+                      <PerformerTable title={`Bottom 10 by ${metricLabel} (admin view)`} rows={stats.bottom_performers} metricLabel={metricLabel} />
                     </div>
 
                     <div className="mt-6 flex flex-col gap-3">
-                      <Eyebrow>Full lists by CGPA threshold (admin view)</Eyebrow>
-                      <ThresholdList label="Students above 8 CGPA" threshold={8} rows={stats.students_above_8} />
-                      <ThresholdList label="Students above 9 CGPA" threshold={9} rows={stats.students_above_9} />
-                      <ThresholdList label="Students above 9.5 CGPA" threshold={9.5} rows={stats.students_above_9_5} />
+                      <Eyebrow>Full lists by {metricLabel} threshold (admin view)</Eyebrow>
+                      <ThresholdList label={`Students above 8 ${metricLabel}`} threshold={8} rows={stats.students_above_8} metricLabel={metricLabel} />
+                      <ThresholdList label={`Students above 9 ${metricLabel}`} threshold={9} rows={stats.students_above_9} metricLabel={metricLabel} />
+                      <ThresholdList label={`Students above 9.5 ${metricLabel}`} threshold={9.5} rows={stats.students_above_9_5} metricLabel={metricLabel} />
                     </div>
                   </>
                 )}
