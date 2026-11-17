@@ -32,6 +32,16 @@ PASSING_GRADES = ("O", "A+", "A", "B+", "B", "C", "P")
 GRADE_ORDER = ["O", "A+", "A", "B+", "B", "C", "P", "F"]
 CGPA_BINS = [(9, 10), (8, 9), (7, 8), (6, 7), (5, 6), (0, 5)]
 
+# Best-attempt pass/fail, shared by every pass-% query below (the main
+# endpoint, the per-subject breakdown, and the comparison table) so the
+# semantics never drift between them. Expects a `sr` alias on StudentResult
+# and the `good`/`known` expanding bindparams (PASSING_GRADES / +"F").
+PASSED_CASE = (
+    "MAX(CASE WHEN sr.grade IN :good "
+    "OR (sr.grade NOT IN :known AND sr.total_marks >= 40) "
+    "THEN 1 ELSE 0 END)"
+)
+
 # A batch needs at least this many students before its statistics mean
 # anything. Below it, the "batch" is usually just stray reappear candidates
 # from an old year who happened to appear in a newer result PDF.
@@ -164,7 +174,8 @@ def batch_stats(
         'SELECT COUNT(*) AS students, COUNT(cgpa) AS with_cgpa, '
         'AVG(cgpa) AS avg_cgpa, '
         'SUM(CASE WHEN cgpa > 8 THEN 1 ELSE 0 END) AS gt8, '
-        'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9 '
+        'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9, '
+        'SUM(CASE WHEN cgpa > 9.5 THEN 1 ELSE 0 END) AS gt9_5 '
         'FROM `Student` WHERE `batchId` = :bid' + scope), params).mappings().one()
     students, with_cgpa = row["students"], row["with_cgpa"]
     if (college_id is None and branch_id is None and section_id is None
@@ -260,6 +271,7 @@ def batch_stats(
         "avg_cgpa": avg_cgpa,
         "cgpa_above_8_pct": round(100 * int(row["gt8"]) / with_cgpa, 2) if with_cgpa else None,
         "cgpa_above_9_pct": round(100 * int(row["gt9"]) / with_cgpa, 2) if with_cgpa else None,
+        "cgpa_above_9_5_pct": round(100 * int(row["gt9_5"]) / with_cgpa, 2) if with_cgpa else None,
         "pass_pct": pass_pct,
         "fail_pct": fail_pct,
         "semester_avg_sgpa": semester_avg_sgpa,
@@ -285,3 +297,194 @@ def batch_stats(
         payload["bottom_performers"] = performers("ASC")
 
     return payload
+
+
+@router.get("/stats/subjects")
+def stats_subjects(
+    batch: str,
+    college_id: Optional[int] = None,
+    branch_id: Optional[int] = None,
+    section_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    """Per-paper breakdown: student count, best-attempt pass %, average
+    marks, and the single topper for each paper in scope."""
+    batch_record = db.query(Batch).filter(Batch.year == batch).first()
+    if batch_record is None:
+        return JSONResponse({"error": "Batch not found"}, status_code=404)
+    bid = batch_record.id
+    student_scope = (
+        ' AND (:college_id IS NULL OR s.`collegeId` = :college_id)'
+        ' AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
+        ' AND (:section_id IS NULL OR s.`sectionId` = :section_id)'
+    )
+    params = {
+        "bid": bid, "college_id": college_id, "branch_id": branch_id,
+        "section_id": section_id,
+    }
+
+    breakdown_stmt = text(
+        'SELECT p.id AS paper_id, p.code, p.name, p.credits, p.semester, '
+        '       COUNT(*) AS students, '
+        '       SUM(q.passed) AS passed, AVG(q.best_marks) AS avg_marks '
+        'FROM ('
+        '  SELECT sr.`studentId`, sr.`paperId`, '
+        f'        {PASSED_CASE} AS passed, '
+        '         MAX(sr.total_marks) AS best_marks '
+        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
+        '  WHERE s.`batchId` = :bid' + student_scope + ' '
+        '  GROUP BY sr.`studentId`, sr.`paperId`) q '
+        'JOIN `Paper` p ON p.id = q.`paperId` '
+        'GROUP BY p.id, p.code, p.name, p.credits, p.semester'
+    ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
+    rows = db.execute(breakdown_stmt, {
+        **params, "good": list(PASSING_GRADES),
+        "known": list(PASSING_GRADES) + ["F"],
+    }).mappings().all()
+
+    topper_stmt = text(
+        'SELECT paper_id, roll_number, name, total_marks FROM ('
+        '  SELECT sr.`paperId` AS paper_id, s.roll_number, s.name, sr.total_marks, '
+        '         ROW_NUMBER() OVER (PARTITION BY sr.`paperId` '
+        '                            ORDER BY sr.total_marks DESC, s.roll_number ASC) AS rn '
+        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
+        '  WHERE s.`batchId` = :bid' + student_scope + ') t '
+        'WHERE rn = 1'
+    )
+    toppers = {
+        r["paper_id"]: {"roll_number": r["roll_number"], "name": r["name"],
+                        "total_marks": r["total_marks"]}
+        for r in db.execute(topper_stmt, params).mappings()
+    }
+
+    subjects = []
+    for r in rows:
+        students = r["students"]
+        passed = int(r["passed"] or 0)
+        subjects.append({
+            "paper_id": r["paper_id"], "code": r["code"], "name": r["name"],
+            "credits": r["credits"], "semester": norm_sem(r["semester"]),
+            "students": students,
+            "pass_pct": round(100 * passed / students, 2) if students else None,
+            "avg_marks": round(float(r["avg_marks"]), 1) if r["avg_marks"] is not None else None,
+            "topper": toppers.get(r["paper_id"]),
+        })
+    subjects.sort(key=lambda s: (
+        int(s["semester"]) if s["semester"].isdigit() else 99,
+        s["pass_pct"] if s["pass_pct"] is not None else 101,
+    ))
+    return {"batch": batch, "subjects": subjects}
+
+
+COMPARE_DIMENSIONS = {
+    "college": ("College", "collegeId"),
+    "branch": ("Branch", "branchId"),
+    "section": ("Section", "sectionId"),
+}
+DIMENSION_ORDER = ["college", "branch", "section"]
+
+
+@router.get("/stats/compare")
+def stats_compare(
+    batch: str,
+    compare_by: str,
+    college_id: Optional[int] = None,
+    branch_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    """Every college/branch/section in a batch, side by side, instead of
+    picking one at a time. Narrowed only by levels ABOVE compare_by — e.g.
+    comparing branches can be scoped to one college, but comparing colleges
+    ignores any college_id/branch_id passed in."""
+    if compare_by not in COMPARE_DIMENSIONS:
+        return JSONResponse(
+            {"error": "compare_by must be college, branch or section"}, status_code=400)
+    batch_record = db.query(Batch).filter(Batch.year == batch).first()
+    if batch_record is None:
+        return JSONResponse({"error": "Batch not found"}, status_code=404)
+    bid = batch_record.id
+    table, fk = COMPARE_DIMENSIONS[compare_by]
+
+    above = DIMENSION_ORDER[:DIMENSION_ORDER.index(compare_by)]
+    scope_sql = ""
+    params = {"bid": bid}
+    if "college" in above:
+        scope_sql += ' AND (:college_id IS NULL OR s.`collegeId` = :college_id)'
+        params["college_id"] = college_id
+    if "branch" in above:
+        scope_sql += ' AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
+        params["branch_id"] = branch_id
+
+    cgpa_stmt = text(
+        f'SELECT d.id, d.name, COUNT(s.id) AS students, COUNT(s.cgpa) AS with_cgpa, '
+        f'       AVG(s.cgpa) AS avg_cgpa, '
+        f'       SUM(CASE WHEN s.cgpa > 8 THEN 1 ELSE 0 END) AS gt8 '
+        f'FROM `{table}` d JOIN `Student` s ON s.`{fk}` = d.id '
+        'WHERE s.`batchId` = :bid' + scope_sql + ' '
+        'GROUP BY d.id, d.name'
+    )
+    cgpa_rows = {r["id"]: r for r in db.execute(cgpa_stmt, params).mappings()}
+
+    pass_stmt = text(
+        'SELECT dim_id, COUNT(*) AS pairs, COALESCE(SUM(passed), 0) AS passed FROM ('
+        f'  SELECT sr.`studentId`, sr.`paperId`, s.`{fk}` AS dim_id, '
+        f'         {PASSED_CASE} AS passed '
+        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
+        '  WHERE s.`batchId` = :bid' + scope_sql + ' '
+        f'  GROUP BY sr.`studentId`, sr.`paperId`, s.`{fk}`) q '
+        'WHERE dim_id IS NOT NULL '
+        'GROUP BY dim_id'
+    ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
+    pass_rows = {r["dim_id"]: r for r in db.execute(pass_stmt, {
+        **params, "good": list(PASSING_GRADES), "known": list(PASSING_GRADES) + ["F"],
+    }).mappings()}
+
+    rows = []
+    for dim_id, c in cgpa_rows.items():
+        students = c["students"]
+        with_cgpa = c["with_cgpa"]
+        p = pass_rows.get(dim_id)
+        pass_pct = round(100 * int(p["passed"]) / p["pairs"], 2) if p and p["pairs"] else None
+        rows.append({
+            "id": dim_id, "name": c["name"], "students": students,
+            "avg_cgpa": round(float(c["avg_cgpa"]), 2) if c["avg_cgpa"] is not None else None,
+            "cgpa_above_8_pct": round(100 * int(c["gt8"]) / with_cgpa, 2) if with_cgpa else None,
+            "pass_pct": pass_pct,
+        })
+    rows.sort(key=lambda r: r["name"])
+    return {"batch": batch, "compare_by": compare_by, "rows": rows}
+
+
+@router.get("/stats/semester-trend")
+def stats_semester_trend(
+    semester: str,
+    college_id: Optional[int] = None,
+    branch_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    """Average SGPA for one semester, compared across every batch year.
+    Section scoping isn't offered — a Section row belongs to exactly one
+    batch, so "the same section across batches" isn't a meaningful
+    comparison."""
+    target = norm_sem(semester)
+    rows = db.execute(text(
+        'SELECT ba.year AS batch_year, g.semester, g.sgpa '
+        'FROM `StudentSgpa` g JOIN `Student` s ON s.id = g.student_id '
+        'JOIN `Batch` ba ON s.`batchId` = ba.id '
+        'WHERE (:college_id IS NULL OR s.`collegeId` = :college_id) '
+        '  AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
+    ), {"college_id": college_id, "branch_id": branch_id}).mappings()
+
+    by_batch = defaultdict(lambda: [0.0, 0])
+    for r in rows:
+        if norm_sem(r["semester"]) != target:
+            continue
+        tot, n = by_batch[r["batch_year"]]
+        by_batch[r["batch_year"]] = [tot + float(r["sgpa"]), n + 1]
+
+    trend = [
+        {"batch": year, "avg_sgpa": round(tot / n, 2), "students": n}
+        for year, (tot, n) in sorted(by_batch.items())
+        if n > 0
+    ]
+    return {"semester": target, "trend": trend}
