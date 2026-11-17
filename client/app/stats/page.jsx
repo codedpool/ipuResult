@@ -1,6 +1,6 @@
 'use client';
 import Link from "next/link";
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Masthead } from "@/components/ResultViewer";
 import { Select } from "@/components/ui/Select";
 
@@ -51,11 +51,9 @@ function ChartCard({ title, note, children }) {
   );
 }
 
-function PerformerTable({ title, rows }) {
-  return (
-    <div className="rounded-[3px] border border-rule-2 bg-surface p-4 sm:p-5">
-      <Eyebrow>{title}</Eyebrow>
-      <div className="overflow-x-auto">
+function PerformerTable({ title, rows, bare = false }) {
+  const content = (
+    <div className="overflow-x-auto">
       <table className="mt-2 w-full min-w-[22rem] border-collapse">
         <thead>
           <tr className="text-left text-ink-3">
@@ -76,8 +74,33 @@ function PerformerTable({ title, rows }) {
           ))}
         </tbody>
       </table>
-      </div>
     </div>
+  );
+  if (bare) return content;
+  return (
+    <div className="rounded-[3px] border border-rule-2 bg-surface p-4 sm:p-5">
+      <Eyebrow>{title}</Eyebrow>
+      {content}
+    </div>
+  );
+}
+
+/* Collapsible full list of students above a CGPA threshold — can run into
+   the thousands for the 8+ bucket, so it stays closed by default with a
+   scroll cap once opened. */
+function ThresholdList({ label, threshold, rows }) {
+  return (
+    <details className="rounded-[3px] border border-rule-2 bg-surface">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 sm:px-5">
+        <Eyebrow>{label}</Eyebrow>
+        <span className="font-mono text-[11px] text-ink-3">{rows.length.toLocaleString()} students</span>
+      </summary>
+      <div className="max-h-96 overflow-y-auto border-t border-rule px-4 pb-4 sm:px-5 sm:pb-5">
+        {rows.length === 0
+          ? <p className="pt-3 font-sans text-sm text-ink-3">No students above {threshold} CGPA in this scope.</p>
+          : <PerformerTable rows={rows} bare />}
+      </div>
+    </details>
   );
 }
 
@@ -111,59 +134,6 @@ function TabBar({ tabs, active, onChange }) {
           </button>
         );
       })}
-    </div>
-  );
-}
-
-function SubjectsTable({ rows }) {
-  let lastSem = null;
-  return (
-    <div className="overflow-x-auto rounded-[3px] border border-rule-2 bg-surface p-4 sm:p-5">
-      <table className="w-full min-w-[42rem] border-collapse">
-        <thead>
-          <tr className="text-left">
-            <th className={TH}>Code</th>
-            <th className={TH}>Subject</th>
-            <th className={`${TH} text-right`}>Credits</th>
-            <th className={`${TH} text-right`}>Students</th>
-            <th className={`${TH} text-right`}>Pass %</th>
-            <th className={`${TH} text-right`}>Avg marks</th>
-            <th className={TH}>Topper</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => {
-            const semHeader = r.semester !== lastSem;
-            lastSem = r.semester;
-            return (
-              <React.Fragment key={r.paper_id}>
-                {semHeader && (
-                  <tr>
-                    <td colSpan={7} className="bg-paper pb-1 pt-3 font-sans text-[10.5px] font-semibold uppercase tracking-[0.18em] text-accent">
-                      Semester {r.semester}
-                    </td>
-                  </tr>
-                )}
-                <tr className="border-t border-rule">
-                  <td className={`${TD} font-mono`}>{r.code}</td>
-                  <td className={TD}>{r.name || "—"}</td>
-                  <td className={`${TD} text-right font-mono tabular-nums`}>{r.credits}</td>
-                  <td className={`${TD} text-right font-mono tabular-nums`}>{r.students.toLocaleString()}</td>
-                  <td className={`${TD} text-right font-mono tabular-nums ${r.pass_pct != null && r.pass_pct < 60 ? "text-fail" : "text-ink"}`}>
-                    {r.pass_pct != null ? `${r.pass_pct}%` : "—"}
-                  </td>
-                  <td className={`${TD} text-right font-mono tabular-nums`}>{r.avg_marks ?? "—"}</td>
-                  <td className={TD}>
-                    {r.topper
-                      ? <span title={r.topper.roll_number}>{r.topper.name} <span className="text-ink-3">· {r.topper.total_marks}</span></span>
-                      : "—"}
-                  </td>
-                </tr>
-              </React.Fragment>
-            );
-          })}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -212,19 +182,10 @@ export default function StatsPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const [subjects, setSubjects] = useState(null);
-  const [subjectsLoading, setSubjectsLoading] = useState(false);
-  const [subjectsError, setSubjectsError] = useState(null);
-
   const [compareBy, setCompareBy] = useState("college");
   const [compareRows, setCompareRows] = useState(null);
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState(null);
-
-  const [trendSemester, setTrendSemester] = useState("");
-  const [trendRows, setTrendRows] = useState(null);
-  const [trendLoading, setTrendLoading] = useState(false);
-  const [trendError, setTrendError] = useState(null);
 
   useEffect(() => {
     // only batches with enough ingested data to be statistically meaningful
@@ -276,25 +237,6 @@ export default function StatsPage() {
       .finally(() => setLoading(false));
   }, [batch, collegeId, branchId, sectionId]);
 
-  // Subjects tab — per-paper breakdown for the current batch + scope.
-  useEffect(() => {
-    if (!batch) { setSubjects(null); return; }
-    setSubjectsLoading(true);
-    setSubjectsError(null);
-    const params = new URLSearchParams({ batch });
-    if (collegeId) params.set("college_id", collegeId);
-    if (branchId) params.set("branch_id", branchId);
-    if (sectionId) params.set("section_id", sectionId);
-    fetch(`/api/stats/subjects?${params.toString()}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error((await r.json()).error || "Failed to load subjects");
-        return r.json();
-      })
-      .then((d) => setSubjects(d.subjects || []))
-      .catch((e) => { setSubjects(null); setSubjectsError(e.message); })
-      .finally(() => setSubjectsLoading(false));
-  }, [batch, collegeId, branchId, sectionId]);
-
   // Compare tab — every college/branch/section side by side. Only scoped by
   // levels ABOVE the one being compared, same rule the backend enforces.
   useEffect(() => {
@@ -314,36 +256,9 @@ export default function StatsPage() {
       .finally(() => setCompareLoading(false));
   }, [batch, compareBy, collegeId, branchId]);
 
-  // Trends tab — default to the first ingested semester for the current
-  // batch whenever the available semesters change.
-  useEffect(() => {
-    const ingested = stats?.coverage?.semesters_ingested || [];
-    if (ingested.length > 0 && !ingested.includes(trendSemester)) {
-      setTrendSemester(ingested[0]);
-    }
-  }, [stats]);
-
-  useEffect(() => {
-    if (!trendSemester) { setTrendRows(null); return; }
-    setTrendLoading(true);
-    setTrendError(null);
-    const params = new URLSearchParams({ semester: trendSemester });
-    if (collegeId) params.set("college_id", collegeId);
-    if (branchId) params.set("branch_id", branchId);
-    fetch(`/api/stats/semester-trend?${params.toString()}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error((await r.json()).error || "Failed to load trend");
-        return r.json();
-      })
-      .then((d) => setTrendRows(d.trend || []))
-      .catch((e) => { setTrendRows(null); setTrendError(e.message); })
-      .finally(() => setTrendLoading(false));
-  }, [trendSemester, collegeId, branchId]);
-
   const maxSgpa = 10;
   const maxGrade = stats ? Math.max(...stats.grade_distribution.map((g) => g.count), 1) : 1;
   const maxCgpaBin = stats ? Math.max(...stats.cgpa_distribution.map((b) => b.count), 1) : 1;
-  const maxTrendSgpa = 10;
   const selectedScope = [
     colleges.find((college) => String(college.id) === collegeId)?.code,
     branches.find((branch) => String(branch.id) === branchId)?.name,
@@ -352,9 +267,7 @@ export default function StatsPage() {
 
   const TABS = [
     { key: "overview", label: "Overview" },
-    { key: "subjects", label: "Subjects" },
     { key: "compare", label: "Compare" },
-    { key: "trends", label: "Trends" },
   ];
 
   return (
@@ -529,25 +442,19 @@ export default function StatsPage() {
 
                 {/* admin-only performer lists */}
                 {stats.top_performers && (
-                  <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-                    <PerformerTable title="Top 10 by CGPA (admin view)" rows={stats.top_performers} />
-                    <PerformerTable title="Bottom 10 by CGPA (admin view)" rows={stats.bottom_performers} />
-                  </div>
-                )}
-              </div>
-            )}
+                  <>
+                    <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+                      <PerformerTable title="Top 10 by CGPA (admin view)" rows={stats.top_performers} />
+                      <PerformerTable title="Bottom 10 by CGPA (admin view)" rows={stats.bottom_performers} />
+                    </div>
 
-            {tab === "subjects" && (
-              <div role="tabpanel" className="tab-fade mt-6">
-                <p className="mb-3 font-sans text-[12px] text-ink-3">
-                  Best-attempt pass % per paper, grouped by semester — lowest pass rate first within each semester.
-                </p>
-                {subjectsLoading && <p className="font-sans text-sm text-ink-3">Loading subjects…</p>}
-                {subjectsError && !subjectsLoading && <p className="font-sans text-sm text-fail">{subjectsError}</p>}
-                {subjects && !subjectsLoading && (
-                  subjects.length === 0
-                    ? <p className="font-sans text-sm text-ink-3">No paper-level results for this scope.</p>
-                    : <SubjectsTable rows={subjects} />
+                    <div className="mt-6 flex flex-col gap-3">
+                      <Eyebrow>Full lists by CGPA threshold (admin view)</Eyebrow>
+                      <ThresholdList label="Students above 8 CGPA" threshold={8} rows={stats.students_above_8} />
+                      <ThresholdList label="Students above 9 CGPA" threshold={9} rows={stats.students_above_9} />
+                      <ThresholdList label="Students above 9.5 CGPA" threshold={9.5} rows={stats.students_above_9_5} />
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -580,48 +487,6 @@ export default function StatsPage() {
                   compareRows.length === 0
                     ? <p className="font-sans text-sm text-ink-3">Nothing to compare in this scope yet.</p>
                     : <CompareTable rows={compareRows} />
-                )}
-              </div>
-            )}
-
-            {tab === "trends" && (
-              <div role="tabpanel" className="tab-fade mt-6">
-                <div className="mb-4 flex flex-wrap items-center gap-3">
-                  <Eyebrow>Semester</Eyebrow>
-                  <div className="w-36">
-                    <Select
-                      id="trend-semester"
-                      value={trendSemester}
-                      onChange={setTrendSemester}
-                      options={(stats.coverage.semesters_ingested || []).map((s) => ({
-                        value: s, label: `Semester ${s}`,
-                      }))}
-                    />
-                  </div>
-                  <p className="font-sans text-[11.5px] text-ink-3">
-                    Average SGPA for this semester, across every batch year
-                    {sectionId ? " (section filter doesn't carry across batches, so it's ignored here)" : ""}.
-                  </p>
-                </div>
-                {trendLoading && <p className="font-sans text-sm text-ink-3">Loading trend…</p>}
-                {trendError && !trendLoading && <p className="font-sans text-sm text-fail">{trendError}</p>}
-                {trendRows && !trendLoading && (
-                  trendRows.length === 0
-                    ? <p className="font-sans text-sm text-ink-3">No batch has semester {trendSemester} data yet.</p>
-                    : (
-                      <ChartCard title={`Average SGPA — semester ${trendSemester} by batch year`} note="Scale 0–10">
-                        {trendRows.map((t) => (
-                          <BarRow
-                            key={t.batch}
-                            label={t.batch}
-                            value={t.avg_sgpa}
-                            max={maxTrendSgpa}
-                            display={t.avg_sgpa.toFixed(2)}
-                            title={`Batch ${t.batch}: average SGPA ${t.avg_sgpa} across ${t.students.toLocaleString()} records`}
-                          />
-                        ))}
-                      </ChartCard>
-                    )
                 )}
               </div>
             )}

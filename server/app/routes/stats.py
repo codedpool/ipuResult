@@ -296,84 +296,23 @@ def batch_stats(
         payload["top_performers"] = performers("DESC")
         payload["bottom_performers"] = performers("ASC")
 
+        def students_above(threshold: float):
+            college_scope = " AND `collegeId` = :college_id" if principal.role == COLLEGE_ADMIN else ""
+            above_params = {**params, "threshold": threshold}
+            if principal.role == COLLEGE_ADMIN:
+                above_params["college_id"] = principal.college_id
+            rows = db.execute(text(
+                'SELECT roll_number, name, cgpa FROM `Student` '
+                'WHERE `batchId` = :bid' + scope + college_scope +
+                ' AND cgpa > :threshold ORDER BY cgpa DESC, roll_number ASC'),
+                above_params).mappings()
+            return [{"roll_number": r["roll_number"], "name": r["name"],
+                     "cgpa": r["cgpa"]} for r in rows]
+        payload["students_above_8"] = students_above(8)
+        payload["students_above_9"] = students_above(9)
+        payload["students_above_9_5"] = students_above(9.5)
+
     return payload
-
-
-@router.get("/stats/subjects")
-def stats_subjects(
-    batch: str,
-    college_id: Optional[int] = None,
-    branch_id: Optional[int] = None,
-    section_id: Optional[int] = None,
-    db: Session = Depends(get_db),
-):
-    """Per-paper breakdown: student count, best-attempt pass %, average
-    marks, and the single topper for each paper in scope."""
-    batch_record = db.query(Batch).filter(Batch.year == batch).first()
-    if batch_record is None:
-        return JSONResponse({"error": "Batch not found"}, status_code=404)
-    bid = batch_record.id
-    student_scope = (
-        ' AND (:college_id IS NULL OR s.`collegeId` = :college_id)'
-        ' AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
-        ' AND (:section_id IS NULL OR s.`sectionId` = :section_id)'
-    )
-    params = {
-        "bid": bid, "college_id": college_id, "branch_id": branch_id,
-        "section_id": section_id,
-    }
-
-    breakdown_stmt = text(
-        'SELECT p.id AS paper_id, p.code, p.name, p.credits, p.semester, '
-        '       COUNT(*) AS students, '
-        '       SUM(q.passed) AS passed, AVG(q.best_marks) AS avg_marks '
-        'FROM ('
-        '  SELECT sr.`studentId`, sr.`paperId`, '
-        f'        {PASSED_CASE} AS passed, '
-        '         MAX(sr.total_marks) AS best_marks '
-        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
-        '  WHERE s.`batchId` = :bid' + student_scope + ' '
-        '  GROUP BY sr.`studentId`, sr.`paperId`) q '
-        'JOIN `Paper` p ON p.id = q.`paperId` '
-        'GROUP BY p.id, p.code, p.name, p.credits, p.semester'
-    ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
-    rows = db.execute(breakdown_stmt, {
-        **params, "good": list(PASSING_GRADES),
-        "known": list(PASSING_GRADES) + ["F"],
-    }).mappings().all()
-
-    topper_stmt = text(
-        'SELECT paper_id, roll_number, name, total_marks FROM ('
-        '  SELECT sr.`paperId` AS paper_id, s.roll_number, s.name, sr.total_marks, '
-        '         ROW_NUMBER() OVER (PARTITION BY sr.`paperId` '
-        '                            ORDER BY sr.total_marks DESC, s.roll_number ASC) AS rn '
-        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
-        '  WHERE s.`batchId` = :bid' + student_scope + ') t '
-        'WHERE rn = 1'
-    )
-    toppers = {
-        r["paper_id"]: {"roll_number": r["roll_number"], "name": r["name"],
-                        "total_marks": r["total_marks"]}
-        for r in db.execute(topper_stmt, params).mappings()
-    }
-
-    subjects = []
-    for r in rows:
-        students = r["students"]
-        passed = int(r["passed"] or 0)
-        subjects.append({
-            "paper_id": r["paper_id"], "code": r["code"], "name": r["name"],
-            "credits": r["credits"], "semester": norm_sem(r["semester"]),
-            "students": students,
-            "pass_pct": round(100 * passed / students, 2) if students else None,
-            "avg_marks": round(float(r["avg_marks"]), 1) if r["avg_marks"] is not None else None,
-            "topper": toppers.get(r["paper_id"]),
-        })
-    subjects.sort(key=lambda s: (
-        int(s["semester"]) if s["semester"].isdigit() else 99,
-        s["pass_pct"] if s["pass_pct"] is not None else 101,
-    ))
-    return {"batch": batch, "subjects": subjects}
 
 
 COMPARE_DIMENSIONS = {
@@ -453,38 +392,3 @@ def stats_compare(
         })
     rows.sort(key=lambda r: r["name"])
     return {"batch": batch, "compare_by": compare_by, "rows": rows}
-
-
-@router.get("/stats/semester-trend")
-def stats_semester_trend(
-    semester: str,
-    college_id: Optional[int] = None,
-    branch_id: Optional[int] = None,
-    db: Session = Depends(get_db),
-):
-    """Average SGPA for one semester, compared across every batch year.
-    Section scoping isn't offered — a Section row belongs to exactly one
-    batch, so "the same section across batches" isn't a meaningful
-    comparison."""
-    target = norm_sem(semester)
-    rows = db.execute(text(
-        'SELECT ba.year AS batch_year, g.semester, g.sgpa '
-        'FROM `StudentSgpa` g JOIN `Student` s ON s.id = g.student_id '
-        'JOIN `Batch` ba ON s.`batchId` = ba.id '
-        'WHERE (:college_id IS NULL OR s.`collegeId` = :college_id) '
-        '  AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
-    ), {"college_id": college_id, "branch_id": branch_id}).mappings()
-
-    by_batch = defaultdict(lambda: [0.0, 0])
-    for r in rows:
-        if norm_sem(r["semester"]) != target:
-            continue
-        tot, n = by_batch[r["batch_year"]]
-        by_batch[r["batch_year"]] = [tot + float(r["sgpa"]), n + 1]
-
-    trend = [
-        {"batch": year, "avg_sgpa": round(tot / n, 2), "students": n}
-        for year, (tot, n) in sorted(by_batch.items())
-        if n > 0
-    ]
-    return {"semester": target, "trend": trend}
