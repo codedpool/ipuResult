@@ -174,6 +174,7 @@ API_URL="http://localhost:8000"
 npm run dev
 ```
 
+
 [http://localhost:3000](http://localhost:3000) for the student lookup,
 [/admin](http://localhost:3000/admin) for the console (redirects to
 /admin/login until you sign in).
