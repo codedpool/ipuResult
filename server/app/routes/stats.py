@@ -32,6 +32,16 @@ PASSING_GRADES = ("O", "A+", "A", "B+", "B", "C", "P")
 GRADE_ORDER = ["O", "A+", "A", "B+", "B", "C", "P", "F"]
 CGPA_BINS = [(9, 10), (8, 9), (7, 8), (6, 7), (5, 6), (0, 5)]
 
+# Best-attempt pass/fail, shared by every pass-% query below (the main
+# endpoint, the per-subject breakdown, and the comparison table) so the
+# semantics never drift between them. Expects a `sr` alias on StudentResult
+# and the `good`/`known` expanding bindparams (PASSING_GRADES / +"F").
+PASSED_CASE = (
+    "MAX(CASE WHEN sr.grade IN :good "
+    "OR (sr.grade NOT IN :known AND sr.total_marks >= 40) "
+    "THEN 1 ELSE 0 END)"
+)
+
 # A batch needs at least this many students before its statistics mean
 # anything. Below it, the "batch" is usually just stray reappear candidates
 # from an old year who happened to appear in a newer result PDF.
@@ -115,6 +125,7 @@ def batch_stats(
     college_id: Optional[int] = None,
     branch_id: Optional[int] = None,
     section_id: Optional[int] = None,
+    semester: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
     batch_record = db.query(Batch).filter(Batch.year == batch).first()
@@ -155,18 +166,41 @@ def batch_stats(
         "section_id": section_id,
     }
 
+    # Picking a specific semester swaps every whole-programme CGPA figure
+    # for its SGPA-for-that-semester equivalent ("overall", the default,
+    # keeps today's cumulative-CGPA behaviour). Coalesced the same way as
+    # everywhere else — "01" and "1" are the same semester.
+    sem_norm = norm_sem(semester) if semester else None
+    sem_num = int(sem_norm) if sem_norm and sem_norm.isdigit() else None
+    metric = "sgpa" if sem_num is not None else "cgpa"
+    if sem_num is not None:
+        params["sem_num"] = sem_num
+    SEM_FILTER = "CAST(REGEXP_REPLACE({col}, '[^0-9]', '') AS UNSIGNED) = :sem_num"
+
     username = verify_token(request.cookies.get(SESSION_COOKIE))
     principal = _principal(username) if username else None
     is_admin = principal is not None
 
-    # ── coverage + CGPA aggregates ─────────────────────────────────
-    row = db.execute(text(
-        'SELECT COUNT(*) AS students, COUNT(cgpa) AS with_cgpa, '
-        'AVG(cgpa) AS avg_cgpa, '
-        'SUM(CASE WHEN cgpa > 8 THEN 1 ELSE 0 END) AS gt8, '
-        'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9 '
-        'FROM `Student` WHERE `batchId` = :bid' + scope), params).mappings().one()
-    students, with_cgpa = row["students"], row["with_cgpa"]
+    # ── coverage + CGPA/SGPA aggregates ─────────────────────────────
+    if sem_num is None:
+        row = db.execute(text(
+            'SELECT COUNT(*) AS students, COUNT(cgpa) AS with_metric, '
+            'AVG(cgpa) AS avg_metric, '
+            'SUM(CASE WHEN cgpa > 8 THEN 1 ELSE 0 END) AS gt8, '
+            'SUM(CASE WHEN cgpa > 9 THEN 1 ELSE 0 END) AS gt9, '
+            'SUM(CASE WHEN cgpa > 9.5 THEN 1 ELSE 0 END) AS gt9_5 '
+            'FROM `Student` WHERE `batchId` = :bid' + scope), params).mappings().one()
+    else:
+        row = db.execute(text(
+            'SELECT COUNT(DISTINCT s.id) AS students, COUNT(g.sgpa) AS with_metric, '
+            'AVG(g.sgpa) AS avg_metric, '
+            'SUM(CASE WHEN g.sgpa > 8 THEN 1 ELSE 0 END) AS gt8, '
+            'SUM(CASE WHEN g.sgpa > 9 THEN 1 ELSE 0 END) AS gt9, '
+            'SUM(CASE WHEN g.sgpa > 9.5 THEN 1 ELSE 0 END) AS gt9_5 '
+            'FROM `Student` s LEFT JOIN `StudentSgpa` g ON g.student_id = s.id AND ' +
+            SEM_FILTER.format(col="g.semester") +
+            ' WHERE s.`batchId` = :bid' + student_scope), params).mappings().one()
+    students, with_metric = row["students"], row["with_metric"]
     if (college_id is None and branch_id is None and section_id is None
             and students < MIN_STUDENTS):
         return JSONResponse(
@@ -177,21 +211,29 @@ def batch_stats(
         return JSONResponse(
             {"error": f"No students are assigned to section {section_record['name']} yet."},
             status_code=422)
-    avg_cgpa = round(float(row["avg_cgpa"]), 2) if row["avg_cgpa"] is not None else None
+    avg_metric = round(float(row["avg_metric"]), 2) if row["avg_metric"] is not None else None
 
-    # ── CGPA histogram ─────────────────────────────────────────────
-    cgpas = [r[0] for r in db.execute(text(
-        'SELECT cgpa FROM `Student` WHERE `batchId` = :bid' + scope + ' AND cgpa IS NOT NULL'),
-        params)]
+    # ── CGPA/SGPA histogram ──────────────────────────────────────────
+    if sem_num is None:
+        metric_values = [r[0] for r in db.execute(text(
+            'SELECT cgpa FROM `Student` WHERE `batchId` = :bid' + scope + ' AND cgpa IS NOT NULL'),
+            params)]
+    else:
+        metric_values = [r[0] for r in db.execute(text(
+            'SELECT g.sgpa FROM `StudentSgpa` g JOIN `Student` s ON s.id = g.student_id '
+            'WHERE s.`batchId` = :bid' + student_scope + ' AND ' +
+            SEM_FILTER.format(col="g.semester")), params)]
     distribution = []
     for lo, hi in CGPA_BINS:
-        n = sum(1 for c in cgpas if (lo <= c <= hi if hi == 10 else lo <= c < hi))
+        n = sum(1 for c in metric_values if (lo <= c <= hi if hi == 10 else lo <= c < hi))
         distribution.append({
             "range": f"{lo}–{hi}", "count": n,
-            "pct": round(100 * n / len(cgpas), 1) if cgpas else 0.0,
+            "pct": round(100 * n / len(metric_values), 1) if metric_values else 0.0,
         })
 
     # ── average SGPA per semester (coalescing "01"/"1") ────────────
+    # Always shows every ingested semester for context, regardless of
+    # which semester (if any) is selected above.
     sem_rows = db.execute(text(
         'SELECT g.semester, SUM(g.sgpa) AS total, COUNT(*) AS n '
         'FROM `StudentSgpa` g JOIN `Student` s ON s.id = g.student_id '
@@ -210,14 +252,15 @@ def batch_stats(
     ]
 
     # ── pass / failure %, best attempt per (student, paper) ────────
+    # In semester mode, scoped to that semester's exam sessions only.
+    exam_join = ' JOIN `ExamSession` es ON es.id = sr.`examSessionId`' if sem_num is not None else ''
+    exam_filter = (' AND ' + SEM_FILTER.format(col="es.semester")) if sem_num is not None else ''
     pass_stmt = text(
         'SELECT COUNT(*) AS pairs, COALESCE(SUM(q.passed), 0) AS passed FROM ('
         '  SELECT sr.`studentId`, sr.`paperId`, '
-        '         MAX(CASE WHEN sr.grade IN :good '
-        '                   OR (sr.grade NOT IN :known AND sr.total_marks >= 40) '
-        '              THEN 1 ELSE 0 END) AS passed '
-        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
-        '  WHERE s.`batchId` = :bid' + student_scope + ' '
+        f'        {PASSED_CASE} AS passed '
+        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId`' + exam_join + ' '
+        '  WHERE s.`batchId` = :bid' + student_scope + exam_filter + ' '
         '  GROUP BY sr.`studentId`, sr.`paperId`) q'
     ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
     pass_row = db.execute(pass_stmt, {
@@ -228,11 +271,11 @@ def batch_stats(
     pass_pct = round(100 * passed / pairs, 2) if pairs else None
     fail_pct = round(100 - pass_pct, 2) if pass_pct is not None else None
 
-    # ── grade distribution (all recorded attempts) ─────────────────
+    # ── grade distribution (all recorded attempts in scope) ─────────
     grade_rows = db.execute(text(
         'SELECT sr.grade, COUNT(*) AS n '
-        'FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
-        'WHERE s.`batchId` = :bid' + student_scope + ' '
+        'FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId`' + exam_join + ' '
+        'WHERE s.`batchId` = :bid' + student_scope + exam_filter + ' '
         'GROUP BY sr.grade'), params).mappings()
     counts = {r["grade"]: r["n"] for r in grade_rows}
     total_results = sum(counts.values())
@@ -249,39 +292,161 @@ def batch_stats(
 
     payload = {
         "batch": batch,
+        "semester": sem_norm if sem_num is not None else "overall",
+        "metric": metric,
         "section": ({"id": section_record["id"], "name": section_record["name"]}
                     if section_record is not None else None),
         "coverage": {
             "students": students,
-            "students_with_cgpa": with_cgpa,
+            "students_with_metric": with_metric,
             "semesters_ingested": [s["semester"] for s in semester_avg_sgpa],
             "total_results": total_results,
         },
-        "avg_cgpa": avg_cgpa,
-        "cgpa_above_8_pct": round(100 * int(row["gt8"]) / with_cgpa, 2) if with_cgpa else None,
-        "cgpa_above_9_pct": round(100 * int(row["gt9"]) / with_cgpa, 2) if with_cgpa else None,
+        "avg_metric": avg_metric,
+        "metric_above_8_pct": round(100 * int(row["gt8"]) / with_metric, 2) if with_metric else None,
+        "metric_above_9_pct": round(100 * int(row["gt9"]) / with_metric, 2) if with_metric else None,
+        "metric_above_9_5_pct": round(100 * int(row["gt9_5"]) / with_metric, 2) if with_metric else None,
         "pass_pct": pass_pct,
         "fail_pct": fail_pct,
         "semester_avg_sgpa": semester_avg_sgpa,
         "grade_distribution": grade_distribution,
-        "cgpa_distribution": distribution,
+        "metric_distribution": distribution,
     }
 
-    # ── top / bottom performers (admin only — names students) ──────
+    # ── top / bottom performers + threshold lists (admin only) ─────
     if is_admin:
-        def performers(order: str):
-            college_scope = " AND `collegeId` = :college_id" if principal.role == COLLEGE_ADMIN else ""
-            performer_params = {**params}
-            if principal.role == COLLEGE_ADMIN:
-                performer_params["college_id"] = principal.college_id
-            rows = db.execute(text(
-                'SELECT roll_number, name, cgpa FROM `Student` '
-                'WHERE `batchId` = :bid' + scope + college_scope + ' AND cgpa IS NOT NULL '
-                f'ORDER BY cgpa {order}, roll_number ASC LIMIT 10'),
-                performer_params).mappings()
-            return [{"roll_number": r["roll_number"], "name": r["name"],
-                     "cgpa": r["cgpa"]} for r in rows]
+        role_params = {}
+        college_scope_bare = ""
+        college_scope_s = ""
+        if principal.role == COLLEGE_ADMIN:
+            role_params["college_id"] = principal.college_id
+            college_scope_bare = " AND `collegeId` = :college_id"
+            college_scope_s = " AND s.`collegeId` = :college_id"
+
+        if sem_num is None:
+            def performers(order: str):
+                rows = db.execute(text(
+                    'SELECT roll_number, name, cgpa AS value FROM `Student` '
+                    'WHERE `batchId` = :bid' + scope + college_scope_bare + ' AND cgpa IS NOT NULL '
+                    f'ORDER BY cgpa {order}, roll_number ASC LIMIT 10'),
+                    {**params, **role_params}).mappings()
+                return [{"roll_number": r["roll_number"], "name": r["name"],
+                         "value": r["value"]} for r in rows]
+
+            def students_above(threshold: float):
+                rows = db.execute(text(
+                    'SELECT roll_number, name, cgpa AS value FROM `Student` '
+                    'WHERE `batchId` = :bid' + scope + college_scope_bare +
+                    ' AND cgpa > :threshold ORDER BY cgpa DESC, roll_number ASC'),
+                    {**params, **role_params, "threshold": threshold}).mappings()
+                return [{"roll_number": r["roll_number"], "name": r["name"],
+                         "value": r["value"]} for r in rows]
+        else:
+            def performers(order: str):
+                rows = db.execute(text(
+                    'SELECT s.roll_number, s.name, g.sgpa AS value FROM `Student` s '
+                    'JOIN `StudentSgpa` g ON g.student_id = s.id AND ' +
+                    SEM_FILTER.format(col="g.semester") +
+                    ' WHERE s.`batchId` = :bid' + student_scope + college_scope_s +
+                    f' ORDER BY g.sgpa {order}, s.roll_number ASC LIMIT 10'),
+                    {**params, **role_params}).mappings()
+                return [{"roll_number": r["roll_number"], "name": r["name"],
+                         "value": r["value"]} for r in rows]
+
+            def students_above(threshold: float):
+                rows = db.execute(text(
+                    'SELECT s.roll_number, s.name, g.sgpa AS value FROM `Student` s '
+                    'JOIN `StudentSgpa` g ON g.student_id = s.id AND ' +
+                    SEM_FILTER.format(col="g.semester") +
+                    ' WHERE s.`batchId` = :bid' + student_scope + college_scope_s +
+                    ' AND g.sgpa > :threshold ORDER BY g.sgpa DESC, s.roll_number ASC'),
+                    {**params, **role_params, "threshold": threshold}).mappings()
+                return [{"roll_number": r["roll_number"], "name": r["name"],
+                         "value": r["value"]} for r in rows]
+
         payload["top_performers"] = performers("DESC")
         payload["bottom_performers"] = performers("ASC")
+        payload["students_above_8"] = students_above(8)
+        payload["students_above_9"] = students_above(9)
+        payload["students_above_9_5"] = students_above(9.5)
 
     return payload
+
+
+COMPARE_DIMENSIONS = {
+    "college": ("College", "collegeId"),
+    "branch": ("Branch", "branchId"),
+    "section": ("Section", "sectionId"),
+}
+DIMENSION_ORDER = ["college", "branch", "section"]
+
+
+@router.get("/stats/compare")
+def stats_compare(
+    batch: str,
+    compare_by: str,
+    college_id: Optional[int] = None,
+    branch_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    """Every college/branch/section in a batch, side by side, instead of
+    picking one at a time. Narrowed only by levels ABOVE compare_by — e.g.
+    comparing branches can be scoped to one college, but comparing colleges
+    ignores any college_id/branch_id passed in."""
+    if compare_by not in COMPARE_DIMENSIONS:
+        return JSONResponse(
+            {"error": "compare_by must be college, branch or section"}, status_code=400)
+    batch_record = db.query(Batch).filter(Batch.year == batch).first()
+    if batch_record is None:
+        return JSONResponse({"error": "Batch not found"}, status_code=404)
+    bid = batch_record.id
+    table, fk = COMPARE_DIMENSIONS[compare_by]
+
+    above = DIMENSION_ORDER[:DIMENSION_ORDER.index(compare_by)]
+    scope_sql = ""
+    params = {"bid": bid}
+    if "college" in above:
+        scope_sql += ' AND (:college_id IS NULL OR s.`collegeId` = :college_id)'
+        params["college_id"] = college_id
+    if "branch" in above:
+        scope_sql += ' AND (:branch_id IS NULL OR s.`branchId` = :branch_id)'
+        params["branch_id"] = branch_id
+
+    cgpa_stmt = text(
+        f'SELECT d.id, d.name, COUNT(s.id) AS students, COUNT(s.cgpa) AS with_cgpa, '
+        f'       AVG(s.cgpa) AS avg_cgpa, '
+        f'       SUM(CASE WHEN s.cgpa > 8 THEN 1 ELSE 0 END) AS gt8 '
+        f'FROM `{table}` d JOIN `Student` s ON s.`{fk}` = d.id '
+        'WHERE s.`batchId` = :bid' + scope_sql + ' '
+        'GROUP BY d.id, d.name'
+    )
+    cgpa_rows = {r["id"]: r for r in db.execute(cgpa_stmt, params).mappings()}
+
+    pass_stmt = text(
+        'SELECT dim_id, COUNT(*) AS pairs, COALESCE(SUM(passed), 0) AS passed FROM ('
+        f'  SELECT sr.`studentId`, sr.`paperId`, s.`{fk}` AS dim_id, '
+        f'         {PASSED_CASE} AS passed '
+        '  FROM `StudentResult` sr JOIN `Student` s ON s.id = sr.`studentId` '
+        '  WHERE s.`batchId` = :bid' + scope_sql + ' '
+        f'  GROUP BY sr.`studentId`, sr.`paperId`, s.`{fk}`) q '
+        'WHERE dim_id IS NOT NULL '
+        'GROUP BY dim_id'
+    ).bindparams(bindparam("good", expanding=True), bindparam("known", expanding=True))
+    pass_rows = {r["dim_id"]: r for r in db.execute(pass_stmt, {
+        **params, "good": list(PASSING_GRADES), "known": list(PASSING_GRADES) + ["F"],
+    }).mappings()}
+
+    rows = []
+    for dim_id, c in cgpa_rows.items():
+        students = c["students"]
+        with_cgpa = c["with_cgpa"]
+        p = pass_rows.get(dim_id)
+        pass_pct = round(100 * int(p["passed"]) / p["pairs"], 2) if p and p["pairs"] else None
+        rows.append({
+            "id": dim_id, "name": c["name"], "students": students,
+            "avg_cgpa": round(float(c["avg_cgpa"]), 2) if c["avg_cgpa"] is not None else None,
+            "cgpa_above_8_pct": round(100 * int(c["gt8"]) / with_cgpa, 2) if with_cgpa else None,
+            "pass_pct": pass_pct,
+        })
+    rows.sort(key=lambda r: r["name"])
+    return {"batch": batch, "compare_by": compare_by, "rows": rows}
